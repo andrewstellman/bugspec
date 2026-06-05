@@ -1,0 +1,33 @@
+# Python build + caches
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+build/
+dist/
+
+# Test + coverage
+.coverage
+.coverage.*
+.pytest_cache/
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# bugspec runtime artifacts (per-bug + batch outcomes + logs from real runs)
+examples/*/specs/logs/
+examples/*/specs/*.outcome.yaml
+examples/*/batch_outcome.yaml

@@ -1,0 +1,85 @@
+# Spec for BUG-003 — ToNumberPolicy.LONG_OR_DOUBLE exponent-form integer routing.
+# Migrated from gson_prs/create_gson_prs.sh.
+# See design/Upstream_PR_Tool_Design.md for the schema authoritative reference.
+
+# Required: bug identity (stable ID used in branch / log / outcome filenames).
+bug_id: BUG-003
+title: "ToNumberPolicy.LONG_OR_DOUBLE returns Long for integer exponent literals (e.g. 1e3)"
+
+# Required: upstream + fork identity.
+# `expected_head_sha` is left absent — operator can populate later when
+# regenerating patches against a fresher upstream HEAD.
+upstream:
+  owner: google
+  repo: gson
+  base_branch: main
+
+fork:
+  owner: andrewstellman
+  repo: gson
+  clone_dir: ~/Documents/gson-fork
+
+# Required: artifact paths (resolved relative to THIS spec file's directory).
+artifacts:
+  red_patch: ../patches/BUG-003-regression-test.patch
+  green_patches:
+    - ../patches/BUG-003-fix.patch
+  pr_body: ../pr_descriptions/BUG-003.md
+  writeup: ../writeups/BUG-003.md
+
+# Required: feature branch name pushed to the fork.
+branch: qpb/bug-003-tonumberpolicy-exponent-long
+
+# Required: commit metadata. Multi-line literal blocks (`|`) preserve newlines.
+red_commit:
+  message: |
+    test: add failing test for LONG_OR_DOUBLE exponent-form integer return type
+
+    The ToNumberPolicy.LONG_OR_DOUBLE Javadoc says: 'Long if the JSON number
+    can be parsed as a Long value, or otherwise Double if it can be parsed as
+    a Double value.' The number 1e3 (=1000) is exactly representable as a
+    Long, but the current routing checks 'no dot => try parseLong' —
+    which throws NumberFormatException on exponent notation and falls
+    through to Double.
+
+    This commit adds the failing regression test.
+
+# Required: green commits list — parallel to artifacts.green_patches.
+green_commits:
+  - message: |
+      fix: LONG_OR_DOUBLE returns Long for integer exponent literals
+
+      When the JSON value has no '.' but Long.parseLong throws (exponent
+      notation), check if the value is an integer exactly representable as a
+      Long using BigDecimal.toBigIntegerExact + bitLength < 64. If so, return
+      Long; otherwise fall back to Double.
+
+      This honors the documented contract that the runtime type reflects the
+      mathematical value rather than the JSON notation. Existing
+      ToNumberPolicyTest passes with the new behavior.
+
+# Required: test verification — red must FAIL, green must PASS + match the
+# "Tests run: [1-9]" idiom.
+red_test:
+  command: "mvn -pl gson test -Dtest=Bug003RegressionTest -B"
+  expected_exit: nonzero
+  timeout_seconds: 1800
+
+green_test:
+  command: "mvn -pl gson test -Dtest=Bug003RegressionTest -B"
+  expected_exit: zero
+  expected_stdout_match_regex: "Tests run: [1-9]"
+  timeout_seconds: 1800
+
+# Optional: adjacent suites — run after green to verify no regression.
+sanity_tests:
+  - name: "ToNumberPolicy + ToNumberPolicyFunctional"
+    command: "mvn -pl gson test -Dtest=ToNumberPolicyTest,ToNumberPolicyFunctionalTest -B"
+    expected_exit: zero
+    timeout_seconds: 1800
+
+# Required: PR opening params (passed straight to `gh pr create`).
+pr:
+  title: "fix: ToNumberPolicy.LONG_OR_DOUBLE returns Long for integer exponent literals (e.g. 1e3)"
+  draft: false
+  labels: []

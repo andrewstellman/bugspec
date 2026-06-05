@@ -1,0 +1,30 @@
+diff --git a/gson/src/main/java/com/google/gson/ToNumberPolicy.java b/gson/src/main/java/com/google/gson/ToNumberPolicy.java
+index 7e9f85d0..51b5e71e 100644
+--- a/gson/src/main/java/com/google/gson/ToNumberPolicy.java
++++ b/gson/src/main/java/com/google/gson/ToNumberPolicy.java
+@@ -22,6 +22,7 @@ import com.google.gson.stream.JsonReader;
+ import com.google.gson.stream.MalformedJsonException;
+ import java.io.IOException;
+ import java.math.BigDecimal;
++import java.math.BigInteger;
+ 
+ /**
+  * An enumeration that defines two standard number reading strategies and a couple of strategies to
+@@ -74,6 +75,17 @@ public enum ToNumberPolicy implements ToNumberStrategy {
+         try {
+           return Long.parseLong(value);
+         } catch (NumberFormatException e) {
++          // No '.' but not a plain long literal (e.g. exponent form "1e3"). Honor the documented
++          // contract ("Long if the JSON number can be parsed as a Long value") by returning a Long
++          // whenever the value is an integer exactly representable as a long; else fall back.
++          try {
++            BigInteger bi = new BigDecimal(value).toBigIntegerExact();
++            if (bi.bitLength() < 64) {
++              return bi.longValue();
++            }
++          } catch (ArithmeticException | NumberFormatException ignored) {
++            // not an exact integer (or not numeric) — fall through to double handling
++          }
+           return parseAsDouble(value, in);
+         }
+       }

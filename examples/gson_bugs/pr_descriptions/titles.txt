@@ -1,0 +1,4 @@
+BUG-001: fix: JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter
+BUG-002: fix: MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 read-side)
+BUG-003: fix: ToNumberPolicy.LONG_OR_DOUBLE returns Long for integer exponent literals (e.g. 1e3)
+BUG-004: fix: strict FloatAdapter rejects finite reads that overflow to non-finite float

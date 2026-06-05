@@ -1,0 +1,24 @@
+diff --git a/gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java b/gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java
+index 852ae56c..57a0f5f2 100644
+--- a/gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java
++++ b/gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java
+@@ -460,7 +460,18 @@ public final class TypeAdapters {
+         in.nextNull();
+         return null;
+       }
+-      return (float) in.nextDouble();
++      double doubleValue = in.nextDouble();
++      float floatValue = (float) doubleValue;
++      // Mirror the write side (checkValidFloatingPoint): a finite JSON number must not silently
++      // narrow to a non-finite float when this adapter is strict.
++      if (strict && Float.isInfinite(floatValue) && !Double.isInfinite(doubleValue)) {
++        throw new JsonSyntaxException(
++            "JSON forbids non-finite floating point values: finite "
++                + doubleValue
++                + " overflows float; at path "
++                + in.getPreviousPath());
++      }
++      return floatValue;
+     }
+ 
+     @Override

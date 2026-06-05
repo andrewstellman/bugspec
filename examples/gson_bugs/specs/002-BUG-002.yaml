@@ -1,0 +1,88 @@
+# Spec for BUG-002 — Map serialization duplicate-key emission.
+# Migrated from gson_prs/create_gson_prs.sh.
+# See design/Upstream_PR_Tool_Design.md for the schema authoritative reference.
+
+# Required: bug identity (stable ID used in branch / log / outcome filenames).
+bug_id: BUG-002
+title: "MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 read-side)"
+
+# Required: upstream + fork identity.
+# `expected_head_sha` is left absent — operator can populate later when
+# regenerating patches against a fresher upstream HEAD.
+upstream:
+  owner: google
+  repo: gson
+  base_branch: main
+
+fork:
+  owner: andrewstellman
+  repo: gson
+  clone_dir: ~/Documents/gson-fork
+
+# Required: artifact paths (resolved relative to THIS spec file's directory).
+artifacts:
+  red_patch: ../patches/BUG-002-regression-test.patch
+  green_patches:
+    - ../patches/BUG-002-fix.patch
+  pr_body: ../pr_descriptions/BUG-002.md
+  writeup: ../writeups/BUG-002.md
+
+# Required: feature branch name pushed to the fork.
+branch: qpb/bug-002-map-duplicate-keys-write
+
+# Required: commit metadata. Multi-line literal blocks (`|`) preserve newlines.
+red_commit:
+  message: |
+    test: add failing test for Map serialization duplicate-key emission
+
+    Two distinct Map keys whose String.valueOf forms collide silently produce
+    a JSON object with duplicate member names — which the read path
+    rejects with 'duplicate key' on the next deserialize. The write/read
+    asymmetry violates the symmetry contract.
+
+    This commit adds the failing regression test demonstrating the
+    write-side dup-key emission.
+
+# Required: green commits list — parallel to artifacts.green_patches.
+green_commits:
+  - message: |
+      fix: MapTypeAdapterFactory rejects duplicate keys on write
+
+      The map read path already throws JsonSyntaxException('duplicate key:
+      ...') on collisions. The write path didn't track emitted names — so
+      Map.entrySet iteration of two keys whose String.valueOf form collides
+      silently produced a JSON object with duplicate member names that the
+      same Gson instance would refuse to read.
+
+      Mirror the read path's check: track emitted name strings in a HashSet
+      and throw JsonSyntaxException on the second occurrence. Applies to both
+      the non-complex object path and the complex-array-fallback object path.
+
+      This is a sibling-bug counterpart to the read-side dup-key fix in
+      f4d371d (#3006). Existing MapTest, JsonTreeWriterTest suites pass.
+
+# Required: test verification — red must FAIL, green must PASS + match the
+# "Tests run: [1-9]" idiom.
+red_test:
+  command: "mvn -pl gson test -Dtest=Bug002RegressionTest -B"
+  expected_exit: nonzero
+  timeout_seconds: 1800
+
+green_test:
+  command: "mvn -pl gson test -Dtest=Bug002RegressionTest -B"
+  expected_exit: zero
+  expected_stdout_match_regex: "Tests run: [1-9]"
+  timeout_seconds: 1800
+
+# Optional: adjacent suites — run after green to verify no regression.
+sanity_tests:
+  - name: "Map + JsonTreeWriter"
+    command: "mvn -pl gson test -Dtest=MapTest,JsonTreeWriterTest -B"
+    expected_exit: zero
+    timeout_seconds: 1800
+
+# Required: PR opening params (passed straight to `gh pr create`).
+pr:
+  title: "fix: MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 read-side)"
+  draft: false
+  labels: []

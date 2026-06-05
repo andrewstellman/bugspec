@@ -1,0 +1,81 @@
+# Spec for BUG-004 — strict FloatAdapter accepts finite-overflow reads.
+# Migrated from gson_prs/create_gson_prs.sh.
+# See design/Upstream_PR_Tool_Design.md for the schema authoritative reference.
+
+# Required: bug identity (stable ID used in branch / log / outcome filenames).
+bug_id: BUG-004
+title: "strict FloatAdapter rejects finite reads that overflow to non-finite float"
+
+# Required: upstream + fork identity.
+# `expected_head_sha` is left absent — operator can populate later when
+# regenerating patches against a fresher upstream HEAD.
+upstream:
+  owner: google
+  repo: gson
+  base_branch: main
+
+fork:
+  owner: andrewstellman
+  repo: gson
+  clone_dir: ~/Documents/gson-fork
+
+# Required: artifact paths (resolved relative to THIS spec file's directory).
+artifacts:
+  red_patch: ../patches/BUG-004-regression-test.patch
+  green_patches:
+    - ../patches/BUG-004-fix.patch
+  pr_body: ../pr_descriptions/BUG-004.md
+  writeup: ../writeups/BUG-004.md
+
+# Required: feature branch name pushed to the fork.
+branch: qpb/bug-004-floatadapter-finite-overflow
+
+# Required: commit metadata. Multi-line literal blocks (`|`) preserve newlines.
+red_commit:
+  message: |
+    test: add failing test for strict FloatAdapter accepting overflowing finites
+
+    The strict FloatAdapter.write rejects non-finite floats (Infinity, NaN)
+    via checkValidFloatingPoint. The strict FloatAdapter.read does not have
+    a finiteness guard — a finite input like 1e40 parses to a finite
+    double, narrows to Float.POSITIVE_INFINITY, and is silently returned.
+
+    This commit adds the failing regression test.
+
+# Required: green commits list — parallel to artifacts.green_patches.
+green_commits:
+  - message: |
+      fix: strict FloatAdapter rejects finite inputs that overflow to non-finite float
+
+      Mirror the strict-write check on the read side: if narrowing a finite
+      double to float produces Infinity, throw JsonSyntaxException pointing at
+      the JSON path. Non-strict behavior is unchanged.
+
+      Existing PrimitiveTest passes with this guard added; Bug004RegressionTest
+      now passes.
+
+# Required: test verification — red must FAIL, green must PASS + match the
+# "Tests run: [1-9]" idiom.
+red_test:
+  command: "mvn -pl gson test -Dtest=Bug004RegressionTest -B"
+  expected_exit: nonzero
+  timeout_seconds: 1800
+
+green_test:
+  command: "mvn -pl gson test -Dtest=Bug004RegressionTest -B"
+  expected_exit: zero
+  expected_stdout_match_regex: "Tests run: [1-9]"
+  timeout_seconds: 1800
+
+# Optional: adjacent suites — run after green to verify no regression.
+sanity_tests:
+  - name: "Primitive + TypeAdapters"
+    command: "mvn -pl gson test -Dtest=PrimitiveTest,TypeAdaptersTest -B"
+    expected_exit: zero
+    timeout_seconds: 1800
+
+# Required: PR opening params (passed straight to `gh pr create`).
+pr:
+  title: "fix: strict FloatAdapter rejects finite reads that overflow to non-finite float"
+  draft: false
+  labels: []

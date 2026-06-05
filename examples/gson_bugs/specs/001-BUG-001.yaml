@@ -1,0 +1,93 @@
+# Spec for BUG-001 — JsonTreeWriter BigDecimal/BigInteger overflow.
+# Migrated from gson_prs/create_gson_prs.sh (parallel-arrays BASH script).
+# See design/Upstream_PR_Tool_Design.md for the schema authoritative reference.
+
+# Required: bug identity (stable ID used in branch / log / outcome filenames).
+bug_id: BUG-001
+title: "JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter"
+
+# Required: upstream + fork identity.
+# `upstream` is the PR target; `fork` is where we push from.
+upstream:
+  owner: google
+  repo: gson
+  base_branch: main
+  # Short SHA the patches were generated against. Optional — when present the
+  # tool verifies and fails-closed-in-batch / prompts-in-TTY on mismatch.
+  expected_head_sha: "004e7a49"
+
+fork:
+  owner: andrewstellman
+  repo: gson
+  clone_dir: ~/Documents/gson-fork
+
+# Required: artifact paths (resolved relative to THIS spec file's directory).
+# `green_patches` is a list parallel to `green_commits` below.
+artifacts:
+  red_patch: ../patches/BUG-001-regression-test.patch
+  green_patches:
+    - ../patches/BUG-001-fix.patch
+  pr_body: ../pr_descriptions/BUG-001.md
+  writeup: ../writeups/BUG-001.md
+
+# Required: feature branch name pushed to the fork.
+branch: qpb/bug-001-jsontreewriter-bigdecimal-overflow
+
+# Required: commit metadata. Multi-line YAML literal blocks (`|`) preserve
+# newlines so the commit message body lands as authored.
+red_commit:
+  message: |
+    test: add failing test for JsonTreeWriter BigDecimal overflow
+
+    JsonTreeWriter.value(Number) rejects a finite BigDecimal value that
+    JsonWriter.value(Number) accepts in STRICT mode, because the tree writer's
+    finiteness check uses doubleValue() which can overflow for large finite
+    BigDecimal/BigInteger values.
+
+    This commit adds the failing regression test that demonstrates the
+    divergence between the streaming and tree writer surfaces.
+
+# Required: green commits list — parallel to artifacts.green_patches.
+green_commits:
+  - message: |
+      fix: JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter
+
+      The tree writer's finiteness check used doubleValue(), which can overflow
+      to Infinity for finite BigDecimal/BigInteger values like 1E400 —
+      causing toJsonTree to reject inputs that toJson accepts.
+
+      JsonWriter.value(Number) already special-cases the
+      'alwaysCreatesValidJsonNumber' classes (BigDecimal, BigInteger,
+      AtomicInteger, AtomicLong) to skip the doubleValue-based oracle. This
+      change mirrors that guard in JsonTreeWriter.value(Number), making the
+      two writer surfaces agree.
+
+      Existing tests (ToNumberPolicyTest, JsonTreeWriterTest, etc.) continue
+      to pass; the new Bug001RegressionTest now passes.
+
+# Required: test verification. `red_test` must FAIL before the fix; `green_test`
+# must PASS after, AND match the "Tests run: [1-9]" idiom to catch the
+# zero-tests-matched footgun.
+red_test:
+  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
+  expected_exit: nonzero
+  timeout_seconds: 1800
+
+green_test:
+  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
+  expected_exit: zero
+  expected_stdout_match_regex: "Tests run: [1-9]"
+  timeout_seconds: 1800
+
+# Optional: adjacent suites — run after green to verify no regression.
+sanity_tests:
+  - name: "JsonTreeWriter + ToNumberPolicy"
+    command: "mvn -pl gson test -Dtest=JsonTreeWriterTest,ToNumberPolicyTest -B"
+    expected_exit: zero
+    timeout_seconds: 1800
+
+# Required: PR opening params (passed straight to `gh pr create`).
+pr:
+  title: "fix: JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter"
+  draft: false
+  labels: []
