@@ -43,11 +43,17 @@ bugspec abort examples/gson_bugs/specs/001-BUG-001.yaml
 
 ## What a bugspec looks like
 
-A complete worked example for a Java/Maven bug is at [`examples/gson_bugs/specs/001-BUG-001.yaml`](examples/gson_bugs/specs/001-BUG-001.yaml). The shape:
+A complete worked example for a Java/Maven bug is at [`examples/gson_bugs/specs/001-BUG-001.yaml`](examples/gson_bugs/specs/001-BUG-001.yaml). The v0.3.0 shape uses a profile + vars to avoid restating runner boilerplate on every step:
 
 ```yaml
 bug_id: BUG-001
 title: "JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter"
+
+# Profile fills in command + regex + exit + timeout for every test step.
+profile: maven
+vars:
+  module: gson
+  test_class: Bug001RegressionTest
 
 upstream:
   owner: google
@@ -77,20 +83,15 @@ green_commits:
   - message: |
       fix: ...
 
-red_test:
-  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
-  expected_exit: nonzero
-  expected_stdout_match_regex: "Tests run: [1-9]"
-
-green_test:
-  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
-  expected_exit: zero
-  expected_stdout_match_regex: "Tests run: [1-9]"
+# Empty test blocks — every field comes from the maven profile defaults.
+red_test: {}
+green_test: {}
 
 sanity_tests:
-  - command: "mvn -pl gson test -Dtest=JsonTreeWriterTest,ToNumberPolicyTest -B"
-    expected_exit: zero
-    name: "JsonTreeWriter + ToNumberPolicy"
+  - name: "JsonTreeWriter + ToNumberPolicy"
+    vars:
+      # Local override: the sanity step targets two classes, not Bug001.
+      test_class: "JsonTreeWriterTest,ToNumberPolicyTest"
 
 pr:
   title: "fix: JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter"
@@ -169,6 +170,83 @@ bugspec process-dir examples/gson_bugs/
 | `cargo test` (Rust) | `test result: ok` |
 
 The pattern only matters if the test runner can succeed (exit 0) without actually running any tests — many can, when the test selector doesn't match anything. The regex catches that footgun.
+
+## Profiles
+
+Each spec for a given language/runner ends up restating ~7 fields of nearly-identical boilerplate (command shape, exit code, regex, timeout × red/green/sanity). The only thing varying per spec is the test class name. When operators hand-author the boilerplate per spec, they get it slightly wrong — and the "tests actually ran" regex silently doesn't fire.
+
+v0.3.0 introduces **profiles**: declare `profile: maven` (or `pytest`, `jest`, etc.) plus a `vars:` block with the per-spec inputs (module, test_class), and the tool fills in command + regex + exit + timeout from the profile's defaults. Explicit fields still override.
+
+### Before (v0.2.0)
+
+```yaml
+red_test:
+  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
+  expected_exit: nonzero
+  expected_stdout_match_regex: "Tests run: [1-9]"
+  timeout_seconds: 1800
+green_test:
+  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
+  expected_exit: zero
+  expected_stdout_match_regex: "Tests run: [1-9]"
+  timeout_seconds: 1800
+sanity_tests:
+  - name: "JsonTreeWriter + ToNumberPolicy"
+    command: "mvn -pl gson test -Dtest=JsonTreeWriterTest,ToNumberPolicyTest -B"
+    expected_exit: zero
+    expected_stdout_match_regex: "Tests run: [1-9]"
+    timeout_seconds: 1800
+```
+
+### After (v0.3.0)
+
+```yaml
+profile: maven
+vars:
+  module: gson
+  test_class: Bug001RegressionTest
+
+red_test: {}
+green_test: {}
+sanity_tests:
+  - name: "JsonTreeWriter + ToNumberPolicy"
+    vars:
+      test_class: "JsonTreeWriterTest,ToNumberPolicyTest"
+```
+
+Both produce the same resolved configuration — verify with `bugspec show <spec>`, which now prints the resolved spec with `← from profile template` / `← profile default` provenance annotations on each field.
+
+### Built-in profiles (10)
+
+| Profile | Runs | Required vars | Optional vars |
+|---|---|---|---|
+| `maven` | Java / JUnit via Maven Surefire | `module`, `test_class` | — |
+| `pytest` | Python pytest | `test_path` | `test_class`, `test_method` |
+| `jest` | JavaScript / TypeScript Jest | `test_path` | `test_name` |
+| `go-test` | Go's `go test` | `package`, `test_name` | — |
+| `cargo-test` | Rust's `cargo test` | `test_target` | `test_name` |
+| `dotnet-xunit` | .NET xunit via `dotnet test` | `project`, `test_class` | — |
+| `dotnet-nunit` | .NET NUnit via `dotnet test` | `project`, `test_class` | — |
+| `dotnet-mstest` | .NET MSTest via `dotnet test` | `project`, `test_class` | — |
+| `rspec` | Ruby RSpec | `test_path` | `test_name` |
+| `sbt` | Scala sbt testOnly | `project`, `test_class` | — |
+
+The dotnet triplet (`xunit`/`nunit`/`mstest`) shares the same command template — declare which one your test SDK uses so the regex matches the right console-logger output. Source YAMLs live in [`bugspec/profiles/`](bugspec/profiles/); each has a `description` block and a fixture-verified regex for both red and green outcomes.
+
+### Resolution semantics
+
+For each test step, fields resolve in this order:
+
+1. Explicit value on the step → wins
+2. Local `vars` block on the step → wins over top-level vars (for template substitution)
+3. Top-level `vars` block → wins over profile defaults (for template substitution)
+4. Profile defaults (`profile.defaults.<step_type>`) → fill in any field still unset
+
+Result: a fully-resolved step config that the workflow executes — indistinguishable from one specified explicitly.
+
+Missing required vars fail at load time with a clear error. Unknown vars emit a `UserWarning` so future profile evolutions don't break old specs.
+
+Backwards-compatible: any v0.2.0 spec without a `profile:` field continues to work unchanged.
 
 ## Safety
 

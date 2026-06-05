@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bugspec"
-version = "0.2.0"
+version = "0.3.0"
 description = "A language-agnostic standard for documenting TDD-reproducible bug fixes, with a reference CLI that files them as upstream GitHub PRs."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,6 +33,11 @@ bugspec = "bugspec.cli:main"
 [tool.setuptools.packages.find]
 include = ["bugspec*"]
 exclude = ["tests*", "examples*", "design*", "reviews*"]
+
+[tool.setuptools.package-data]
+# Ship the built-in profile YAML files inside the wheel so a
+# `pip install bugspec` user has them available without cloning the repo.
+"bugspec.profiles" = ["*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

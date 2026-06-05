@@ -243,7 +243,7 @@ def process_dir(
         outcome_path: pathlib.Path | None = None
         pr_url: str | None = None
         if state in ("FRESH", "ABORTED"):
-            verdicts = verdicts_from_workflow(result)
+            verdicts = verdicts_from_workflow(result, spec)
             progress.pass1_complete_banner(verdicts, sp)
             render_annotated_tree(spec, result, log_dir, console=console)
             progress.pass1_footer(
@@ -398,15 +398,71 @@ def validate(spec_paths: tuple[pathlib.Path, ...]) -> None:
 # --- show --------------------------------------------------------------------
 
 
+_PROVENANCE_TAG = {
+    "explicit": "explicit in spec",
+    "from profile template": "from profile template",
+    "profile default": "profile default",
+    "default": "spec default",
+}
+
+
+def _annotate(field_name: str, value: object, prov: str) -> str:
+    """Format a single resolved-field line with a provenance arrow."""
+    tag = _PROVENANCE_TAG.get(prov, prov)
+    return f"    {field_name}: {value!r:48}  ← {tag}"
+
+
+def _print_step(
+    label: str,
+    step: object,
+    prov: dict[str, str] | None,
+) -> None:
+    """Print a resolved test step with one row per field + provenance."""
+    click.echo(f"  {label}:")
+    fields = [
+        "command",
+        "expected_exit",
+        "expected_stdout_match",
+        "expected_stdout_match_regex",
+        "expected_stderr_match",
+        "expected_stderr_match_regex",
+        "timeout_seconds",
+    ]
+    for f in fields:
+        value = getattr(step, f, None)
+        if value is None:
+            # Skip None-valued matchers — they're absent by design.
+            if f in ("expected_stdout_match", "expected_stdout_match_regex",
+                     "expected_stderr_match", "expected_stderr_match_regex"):
+                continue
+        p = (prov or {}).get(f, "default")
+        click.echo(_annotate(f, value, p))
+
+
 @cli.command()
 @click.argument(
     "spec_path", type=click.Path(exists=True, path_type=pathlib.Path)
 )
 def show(spec_path: pathlib.Path) -> None:
-    """Show the parsed spec + a preview of what the workflow would do."""
+    """Show the RESOLVED spec with per-field provenance annotations.
+
+    Each `red_test`, `green_test`, and `sanity_tests[i]` row reports
+    where each field came from: explicit YAML, profile template,
+    profile default, or spec-level default. Use this to verify a
+    profile-based spec resolves to the commands you expect before
+    invoking `process`.
+    """
     spec = _load_spec(spec_path)
+    prov_map = spec.provenance_map or {}
+
     click.echo(f"bug_id: {spec.bug_id}")
     click.echo(f"title: {spec.title}")
+    if spec.profile:
+        click.echo(f"profile: {spec.profile} (resolved)")
+    if spec.vars:
+        click.echo("vars:")
+        for k, v in spec.vars.items():
+            click.echo(f"  {k}: {v}")
     click.echo(
         f"upstream: {spec.upstream.owner}/{spec.upstream.repo}:"
         f"{spec.upstream.base_branch}"
@@ -416,10 +472,39 @@ def show(spec_path: pathlib.Path) -> None:
     click.echo(f"red_patch: {spec.artifacts.red_patch}")
     for i, gp in enumerate(spec.artifacts.green_patches):
         click.echo(f"green_patch[{i}]: {gp}")
-    click.echo(f"red_test: {spec.red_test.command}")
-    click.echo(f"green_test: {spec.green_test.command}")
-    for st in spec.sanity_tests:
-        click.echo(f"sanity '{st.name}': {st.command}")
+
+    click.echo("")
+    _print_step("red_test", spec.red_test, prov_map.get("red_test"))
+    click.echo("")
+    _print_step("green_test", spec.green_test, prov_map.get("green_test"))
+
+    sanity_prov_list = prov_map.get("sanity_tests") or []
+    if spec.sanity_tests:
+        click.echo("")
+        click.echo("  sanity_tests:")
+        for i, st in enumerate(spec.sanity_tests):
+            sp = sanity_prov_list[i] if i < len(sanity_prov_list) else None
+            click.echo(f"    - name: {st.name}")
+            # Re-use _print_step's field iteration with deeper indent.
+            for f in [
+                "command",
+                "expected_exit",
+                "expected_stdout_match",
+                "expected_stdout_match_regex",
+                "expected_stderr_match",
+                "expected_stderr_match_regex",
+                "timeout_seconds",
+            ]:
+                value = getattr(st, f, None)
+                if value is None and f.startswith("expected_"):
+                    continue
+                p = (sp or {}).get(f, "default")
+                tag = _PROVENANCE_TAG.get(p, p)
+                click.echo(
+                    f"      {f}: {value!r:46}  ← {tag}"
+                )
+
+    click.echo("")
     click.echo(f"pr title: {spec.pr.title}")
 
 

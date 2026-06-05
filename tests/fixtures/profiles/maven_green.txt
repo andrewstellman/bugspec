@@ -1,0 +1,25 @@
+[INFO] Scanning for projects...
+[INFO]
+[INFO] ---------------------------< com.google.code.gson:gson >----------------------------
+[INFO] Building Gson 2.13.0-SNAPSHOT
+[INFO]   from gson/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-surefire-plugin:3.2.5:test (default-test) @ gson ---
+[INFO]
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.google.gson.functional.Bug001RegressionTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.041 s -- in com.google.gson.functional.Bug001RegressionTest
+[INFO]
+[INFO] Results:
+[INFO]
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  4.022 s
+[INFO] Finished at: 2026-06-05T10:00:00Z
+[INFO] ------------------------------------------------------------------------

@@ -1275,18 +1275,44 @@ def _verdicts_from_pass1(pass1: dict[str, Any]) -> dict[str, str]:
     return verdicts
 
 
-def verdicts_from_workflow(result: WorkflowResult) -> dict[str, str]:
-    """Distill workflow test_results into {"red": "ok"|"fail", ...}.
+def verdicts_from_workflow(
+    result: WorkflowResult,
+    spec: BugSpec | None = None,
+) -> dict[str, str]:
+    """Distill workflow test_results into {"red": "ok"|"fail"|"ok-exit-only", ...}.
 
     Used by the CLI to render the pass-1 banner from in-memory state
     (before outcome.yaml has been written).
+
+    When `spec` is supplied, steps that passed but had NO regex/literal
+    matcher configured on the resolved step are reported as
+    `"ok-exit-only"` so the banner can flag the gap (instruction 198
+    Fix 2b). When `spec` is None, the older OK/FAIL distinction is
+    preserved.
     """
+
+    def _matcher_configured(step) -> bool:
+        return (
+            getattr(step, "expected_stdout_match", None) is not None
+            or getattr(step, "expected_stdout_match_regex", None) is not None
+        )
+
     verdicts: dict[str, str] = {}
     tests = result.test_results or {}
     if "red" in tests:
-        verdicts["red"] = "ok" if tests["red"].passed else "fail"
+        if not tests["red"].passed:
+            verdicts["red"] = "fail"
+        elif spec is not None and not _matcher_configured(spec.red_test):
+            verdicts["red"] = "ok-exit-only"
+        else:
+            verdicts["red"] = "ok"
     if "green" in tests:
-        verdicts["green"] = "ok" if tests["green"].passed else "fail"
+        if not tests["green"].passed:
+            verdicts["green"] = "fail"
+        elif spec is not None and not _matcher_configured(spec.green_test):
+            verdicts["green"] = "ok-exit-only"
+        else:
+            verdicts["green"] = "ok"
     sanity = tests.get("sanity") or []
     if sanity:
         verdicts["sanity"] = (

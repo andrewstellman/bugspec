@@ -1,0 +1,31 @@
+# dotnet-xunit profile — .NET / xunit runner via `dotnet test`.
+#
+# Source: canonical `dotnet test` summary for xunit projects. xunit's console
+# logger emits "Passed!  - Failed: 0, Passed: N, ..." / "Failed!  - Failed:
+# M, Passed: N, ..." footers. Pick this profile when the project's test SDK
+# is xunit (csproj references xunit / xunit.runner.visualstudio).
+name: dotnet-xunit
+description: >
+  .NET projects using the xunit test framework via `dotnet test`. `project`
+  is the path to the test csproj or solution; `test_class` filters by
+  fully-qualified name. xunit's console logger emits the "Passed!"/"Failed!"
+  banner the regexes anchor on.
+required_vars:
+  - project
+  - test_class
+optional_vars: []
+templates:
+  command: 'dotnet test {project} --filter "FullyQualifiedName~{test_class}" --logger "console;verbosity=normal"'
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "Failed!.*Failed:\\s+[1-9]"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Passed!.*Passed:\\s+[1-9]"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Passed!.*Passed:\\s+[1-9]"
+    timeout_seconds: 1800

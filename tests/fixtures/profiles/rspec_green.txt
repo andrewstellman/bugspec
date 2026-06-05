@@ -1,0 +1,9 @@
+Run options: include {:full_description=>/encodes finite BigDecimal/}
+
+Encoder
+  encodes finite BigDecimal
+  encodes zero
+  encodes integer
+
+Finished in 0.010 seconds (files took 0.20 seconds to load)
+3 examples, 0 failures

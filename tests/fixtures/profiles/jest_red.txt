@@ -1,0 +1,22 @@
+PASS  src/utils.test.js
+FAIL  src/encoder.test.js
+  ● Encoder › encodes finite BigInt
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "12345"
+    Received: "Infinity"
+
+      40 |   it('encodes finite BigInt', () => {
+      41 |     const out = encode(12345n);
+    > 42 |     expect(out).toBe('12345');
+         |                 ^
+      43 |   });
+
+      at Object.<anonymous> (src/encoder.test.js:42:17)
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       1 failed, 3 passed, 4 total
+Snapshots:   0 total
+Time:        1.234 s
+Ran all test suites matching /encoder/i.

@@ -6,4 +6,4 @@ branch and opens the PR. The state machine in workflow.detect_state
 dispatches between the two passes based on the on-disk outcome.yaml.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

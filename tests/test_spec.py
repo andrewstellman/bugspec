@@ -88,7 +88,9 @@ def test_load_gson_spec(spec_path: Path) -> None:
     assert len(spec.green_commits) == len(spec.artifacts.green_patches) == 1
     assert spec.red_test.expected_exit == "nonzero"
     assert spec.green_test.expected_exit == "zero"
-    assert spec.green_test.expected_stdout_match_regex == "Tests run: [1-9]"
+    assert spec.green_test.expected_stdout_match_regex == (
+        r"Tests run: [1-9]\d*, Failures: 0, Errors: 0"
+    )
     assert spec.red_test.timeout_seconds == 1800
     # spec_dir is captured by from_yaml
     assert spec.spec_dir == spec_path.parent

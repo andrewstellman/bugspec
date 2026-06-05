@@ -88,24 +88,30 @@ def _verdict_for_test_step(
     exit_code: int,
     match_found: bool,
     match_configured: bool,
-) -> tuple[str, str]:
-    """Return (verdict_label, indicator) for a red/green test row.
+) -> tuple[str, str, bool]:
+    """Return (verdict_label, indicator, exit_only_warning) for a row.
 
     Indicator is "OK" / "FAIL" — the renderer uses a check/cross prefix.
 
     `expected_zero=True` is the green-test case (we expect exit 0 + a
     matched line). `expected_zero=False` is the red-test case (exit
     nonzero). Sanity tests use a simpler pass/fail.
+
+    The third return value, `exit_only_warning`, is True iff the spec
+    didn't configure a match regex/literal at all — in that case we
+    can't prove the test actually ran, so we annotate the verdict as
+    "exit-only" per instruction 198 Fix 2b.
     """
     exit_ok = (exit_code == 0) if expected_zero else (exit_code != 0)
     if not exit_ok:
-        return ("FAILED", "FAIL")
+        return ("FAILED", "FAIL", False)
     if match_configured and not match_found:
         # Exit code's right but the regex didn't match — verdict is FAILED
         # because we can't prove the test actually ran.
-        return ("FAILED", "FAIL")
+        return ("FAILED", "FAIL", False)
     label = "VERIFIED_GREEN" if expected_zero else "VERIFIED_RED"
-    return (label, "OK")
+    # Exit-only warning fires when the operator never asked for a regex.
+    return (label, "OK", not match_configured)
 
 
 def render_annotated_tree(
@@ -204,7 +210,7 @@ def _render_test_row(
     match_configured = match_literal is not None or match_regex is not None
     matched = find_regex_match_in_log(stdout_path, match_regex, match_literal)
     match_found = matched is not None
-    verdict, indicator = _verdict_for_test_step(
+    verdict, indicator, exit_only_warning = _verdict_for_test_step(
         expected_zero=expected_zero,
         exit_code=tv.exit_code,
         match_found=match_found,
@@ -212,10 +218,16 @@ def _render_test_row(
     )
     mark = "[green]OK[/green]" if indicator == "OK" else "[red]FAIL[/red]"
     expected_desc = "expected zero" if expected_zero else "expected nonzero"
+    warning_suffix = (
+        " [yellow](exit-only — no tests-ran check)[/yellow]"
+        if exit_only_warning
+        else ""
+    )
 
     console.print(
         f"  {stdout_path.name}     "
-        f"← {label}: exit={tv.exit_code} ({expected_desc}) {mark} {verdict}",
+        f"← {label}: exit={tv.exit_code} ({expected_desc}) {mark} "
+        f"{verdict}{warning_suffix}",
         highlight=False,
     )
     if matched is not None:

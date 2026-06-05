@@ -1,0 +1,28 @@
+# jest profile — JavaScript/TypeScript Jest runner.
+#
+# Source: Jest's standard summary footer ("Tests: 1 failed, 2 passed, 3 total").
+# Verified against fixtures captured from canonical jest output.
+name: jest
+description: >
+  Jest (JavaScript/TypeScript) projects. `test_path` is required; `test_name`
+  is optional and is passed to `-t` to narrow to a single `describe`/`it`
+  block. Run via `npx jest` so it works without a global install.
+required_vars:
+  - test_path
+optional_vars:
+  - test_name
+templates:
+  command: 'npx jest {test_path} -t "{test_name}"'
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "Tests:.*\\d+ failed"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Tests:(?!.*\\d+ failed).*\\d+ passed"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Tests:(?!.*\\d+ failed).*\\d+ passed"
+    timeout_seconds: 1800

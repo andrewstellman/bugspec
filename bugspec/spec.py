@@ -132,6 +132,11 @@ class CommandSpec(BaseModel):
 
     (Named `CommandSpec` rather than `TestCommandSpec` so pytest doesn't
     mis-collect it as a test class via the `Test*` prefix heuristic.)
+
+    v0.3.0 adds `vars` for profile-substitution overrides. `vars` is
+    consumed by the profile resolver in `BugSpec.from_yaml` BEFORE this
+    model is constructed; by the time pydantic sees the dict, `vars`
+    has been popped and `command`/`expected_exit`/etc. are filled in.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -212,10 +217,19 @@ class BugSpec(BaseModel):
     sanity_tests: list[SanityTestSpec] = Field(default_factory=list)
     provenance: ProvenanceSpec | None = None
 
+    # v0.3.0 profile-system additions. Both optional and backwards-compatible
+    # with v0.2.0 specs: a spec without `profile` keeps explicit-field
+    # behaviour.
+    profile: str | None = None
+    vars: dict[str, Any] | None = None
+
     # The spec file's parent directory, captured at load time so artifact
     # paths can be resolved relative to it. Not part of the YAML; set by
     # `from_yaml` after construction.
     _spec_dir: Path | None = None
+    # Per-step provenance map produced during from_yaml, used by
+    # `bugspec show` to annotate where each resolved field came from.
+    _provenance: dict[str, dict[str, str]] | None = None
 
     @model_validator(mode="after")
     def _check_green_parallel_lists(self) -> "BugSpec":
@@ -244,6 +258,12 @@ class BugSpec(BaseModel):
         Artifact paths in YAML are written relative to the spec file's
         directory; after construction we rewrite each artifact field to an
         absolute path anchored at that directory.
+
+        If the spec declares `profile:`, the profile resolver fills in
+        each test step's command + expected_exit + regex + timeout
+        defaults BEFORE pydantic validates — so the rest of the codebase
+        consumes a fully-resolved spec, indistinguishable from one with
+        explicit fields written out per-step.
         """
         spec_path = Path(path).expanduser().resolve()
         if not spec_path.is_file():
@@ -258,14 +278,85 @@ class BugSpec(BaseModel):
                 f"top level (got {type(data).__name__})"
             )
 
+        provenance = cls._apply_profile_resolution(data)
         spec = cls.model_validate(data)
         spec_dir = spec_path.parent
         # NB: model_config has extra="forbid" + no private attribute support
         # via plain assignment, so we use object.__setattr__ for the private
         # `_spec_dir` field.
         object.__setattr__(spec, "_spec_dir", spec_dir)
+        object.__setattr__(spec, "_provenance", provenance)
         spec._resolve_artifact_paths(spec_dir)
         return spec
+
+    @staticmethod
+    def _apply_profile_resolution(
+        data: dict[str, Any],
+    ) -> dict[str, dict[str, str]]:
+        """Mutate `data` in place to apply profile defaults to each step.
+
+        Resolution algorithm (per instruction 198): for each test step
+        (red_test, green_test, sanity_tests[i]), build the merged vars
+        dict, render the command from the profile template if no explicit
+        command is set, and fill in defaults for expected_exit / regex /
+        timeout.
+
+        Returns a per-step provenance map for `bugspec show`. Steps
+        without a profile-level resolution still get a stub provenance
+        entry so the renderer doesn't crash on KeyError.
+        """
+        # Lazy import to avoid an import-cycle: profiles uses pydantic
+        # which we're configuring here.
+        from . import profiles as profiles_mod
+
+        profile_name = data.get("profile")
+        top_vars: dict[str, Any] = data.get("vars") or {}
+
+        profile = (
+            profiles_mod.load_profile(profile_name) if profile_name else None
+        )
+
+        provenance: dict[str, dict[str, str]] = {}
+
+        # red_test / green_test ------------------------------------------
+        for step_name, step_type in (
+            ("red_test", "red_test"),
+            ("green_test", "green_test"),
+        ):
+            raw = data.get(step_name)
+            provenance[step_name] = profiles_mod.build_provenance(
+                raw, profile=profile, step_type=step_type
+            )
+            data[step_name] = profiles_mod.resolve_step_dict(
+                raw,
+                profile=profile,
+                top_level_vars=top_vars,
+                step_type=step_type,
+                step_name=step_name,
+            )
+
+        # sanity_tests[i] -------------------------------------------------
+        sanity = data.get("sanity_tests") or []
+        resolved_sanity = []
+        sanity_prov: list[dict[str, str]] = []
+        for i, raw in enumerate(sanity):
+            label = f"sanity_tests[{i}]"
+            sanity_prov.append(
+                profiles_mod.build_provenance(
+                    raw, profile=profile, step_type="sanity_test"
+                )
+            )
+            resolved = profiles_mod.resolve_step_dict(
+                raw,
+                profile=profile,
+                top_level_vars=top_vars,
+                step_type="sanity_test",
+                step_name=label,
+            )
+            resolved_sanity.append(resolved)
+        data["sanity_tests"] = resolved_sanity
+        provenance["sanity_tests"] = sanity_prov  # type: ignore[assignment]
+        return provenance
 
     def _resolve_artifact_paths(self, spec_dir: Path) -> None:
         """Rewrite artifact paths to absolute, anchored at `spec_dir`."""
@@ -280,6 +371,18 @@ class BugSpec(BaseModel):
     def spec_dir(self) -> Path | None:
         """Directory the spec was loaded from (None if built in-memory)."""
         return self._spec_dir
+
+    @property
+    def provenance_map(self) -> dict[str, Any] | None:
+        """Per-step provenance map produced by profile resolution.
+
+        Shape: `{"red_test": {"command": "explicit"|"from profile template"
+        |"profile default"|"default", ...}, "green_test": {...},
+        "sanity_tests": [{...}, ...]}`. Consumed by `bugspec show` to
+        annotate each resolved field with where it came from. None for
+        specs built in-memory (not via `from_yaml`).
+        """
+        return self._provenance
 
     # --- Filesystem checks ----------------------------------------------------
 

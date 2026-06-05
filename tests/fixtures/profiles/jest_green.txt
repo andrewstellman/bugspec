@@ -1,0 +1,8 @@
+PASS  src/utils.test.js
+PASS  src/encoder.test.js
+
+Test Suites: 2 passed, 2 total
+Tests:       4 passed, 4 total
+Snapshots:   0 total
+Time:        1.142 s
+Ran all test suites matching /encoder/i.

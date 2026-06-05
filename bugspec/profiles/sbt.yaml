@@ -1,0 +1,30 @@
+# sbt profile — Scala's sbt build tool with testOnly target.
+#
+# Source: canonical sbt console output for ScalaTest/specs2/munit suites.
+# The success line is "[info] All tests passed." or "Tests: succeeded N,
+# failed 0"; failure surfaces "[error] Failed:" or "Tests: failed >=1".
+name: sbt
+description: >
+  Scala projects using sbt. `project` is the sbt sub-project name (e.g.,
+  `core`); `test_class` is the fully-qualified test class. Invoked via
+  `sbt "<project>/testOnly <test_class>"` so sbt resolves and runs just
+  that suite.
+required_vars:
+  - project
+  - test_class
+optional_vars: []
+templates:
+  command: 'sbt "{project}/testOnly {test_class}"'
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "error\\] Failed:|Tests: failed [1-9]"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "info\\] All tests passed|Tests: succeeded [1-9].*failed 0"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "info\\] All tests passed|Tests: succeeded [1-9].*failed 0"
+    timeout_seconds: 1800

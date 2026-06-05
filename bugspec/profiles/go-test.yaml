@@ -1,0 +1,29 @@
+# go-test profile — Go's built-in `go test` runner.
+#
+# Source: canonical `go test -v` output. `--- PASS:` / `--- FAIL:` per-test
+# lines, plus a `PASS` or `FAIL` summary, plus the `ok\t<pkg>\t<time>` footer.
+# Fixtures captured from a real `go test` run.
+name: go-test
+description: >
+  Go projects using the built-in `go test`. `package` is required (e.g.,
+  `./internal/foo`); `test_name` is required and passed to `-run`. The `-v`
+  flag emits per-test PASS/FAIL lines that the regexes anchor on.
+required_vars:
+  - package
+  - test_name
+optional_vars: []
+templates:
+  command: "go test {package} -run {test_name} -v"
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "^(?:--- FAIL|FAIL\\b)"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "^(?:ok\\s|PASS$)"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "^(?:ok\\s|PASS$)"
+    timeout_seconds: 1800

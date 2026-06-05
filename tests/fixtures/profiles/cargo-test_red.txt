@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running tests/encoder_test.rs (target/debug/deps/encoder_test-abc123)
+
+running 2 tests
+test test_encode_zero ... ok
+test test_encode_finite_bigdecimal ... FAILED
+
+failures:
+
+---- test_encode_finite_bigdecimal stdout ----
+thread 'test_encode_finite_bigdecimal' panicked at tests/encoder_test.rs:42:5:
+assertion `left == right` failed
+  left: "Infinity"
+ right: "1E400"
+
+failures:
+    test_encode_finite_bigdecimal
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--test encoder_test`

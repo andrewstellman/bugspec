@@ -1,0 +1,33 @@
+# dotnet-mstest profile — .NET / MSTest runner via `dotnet test`.
+#
+# Source: canonical `dotnet test` summary for MSTest projects. MSTest's
+# console logger is the most terse of the three — typically just "Passed!"
+# / "Failed!" with per-test lines but no separate tally. Use this profile
+# when the project's test SDK is MSTest (csproj references MSTest.TestFramework
+# + MSTest.TestAdapter).
+name: dotnet-mstest
+description: >
+  .NET projects using the MSTest test framework via `dotnet test`. `project`
+  is the path to the test csproj or solution; `test_class` filters by
+  fully-qualified name. MSTest's console logger output is the most terse of
+  the dotnet triplet — the regexes anchor on the bare "Passed!"/"Failed!"
+  banner.
+required_vars:
+  - project
+  - test_class
+optional_vars: []
+templates:
+  command: 'dotnet test {project} --filter "FullyQualifiedName~{test_class}" --logger "console;verbosity=normal"'
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "Failed!"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Passed!"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Passed!"
+    timeout_seconds: 1800

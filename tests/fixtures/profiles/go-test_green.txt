@@ -1,0 +1,6 @@
+=== RUN   TestEncodeFiniteBigDecimal
+--- PASS: TestEncodeFiniteBigDecimal (0.00s)
+=== RUN   TestEncodeZero
+--- PASS: TestEncodeZero (0.00s)
+PASS
+ok      example.com/encoder     0.011s

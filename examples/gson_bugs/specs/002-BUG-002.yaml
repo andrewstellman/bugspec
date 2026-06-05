@@ -62,7 +62,7 @@ green_commits:
       f4d371d (#3006). Existing MapTest, JsonTreeWriterTest suites pass.
 
 # Required: test verification — red must FAIL, green must PASS + match the
-# "Tests run: [1-9]" idiom.
+# discriminating "Tests run: N, Failures: 0, Errors: 0" idiom.
 red_test:
   command: "mvn -pl gson test -Dtest=Bug002RegressionTest -B"
   expected_exit: nonzero
@@ -71,7 +71,7 @@ red_test:
 green_test:
   command: "mvn -pl gson test -Dtest=Bug002RegressionTest -B"
   expected_exit: zero
-  expected_stdout_match_regex: "Tests run: [1-9]"
+  expected_stdout_match_regex: "Tests run: [1-9]\\d*, Failures: 0, Errors: 0"
   timeout_seconds: 1800
 
 # Optional: adjacent suites — run after green to verify no regression.

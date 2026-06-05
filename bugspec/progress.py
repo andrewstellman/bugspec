@@ -242,9 +242,11 @@ class Progress:
     ) -> None:
         """Print the end-of-pass-1 banner used by the workflow.
 
-        `verdicts` is `{"red": "ok"|"fail", "green": ..., "sanity": ...}`;
-        any None values are skipped. The footer prints the exact
-        re-run command so the operator can copy-paste it.
+        `verdicts` is `{"red": "ok"|"fail"|"ok-exit-only", "green": ...,
+        "sanity": ...}`; any None values are skipped. The "ok-exit-only"
+        variant renders as `WARN (exit-only)` so the operator notices
+        the missing tests-ran check (instruction 198 Fix 2b). The footer
+        prints the exact re-run command so the operator can copy-paste it.
         """
         if self.quiet:
             return
@@ -254,8 +256,12 @@ class Progress:
         if verdicts:
             parts = []
             for k, v in verdicts.items():
-                glyph = "OK" if v == "ok" else "FAIL"
-                parts.append(f"{k} {glyph}")
+                if v == "ok-exit-only":
+                    parts.append(f"{k} WARN (exit-only)")
+                elif v == "ok":
+                    parts.append(f"{k} OK")
+                else:
+                    parts.append(f"{k} FAIL")
             summary = ", ".join(parts)
             self.console.print(
                 f"Pass 1 complete. Verdict: {summary}.", highlight=False

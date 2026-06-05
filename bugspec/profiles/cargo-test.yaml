@@ -1,0 +1,30 @@
+# cargo-test profile — Rust's `cargo test` runner.
+#
+# Source: canonical `cargo test` output. The footer is "test result: ok. N
+# passed; ..." on success and "test result: FAILED. N passed; M failed; ..."
+# on failure. Fixtures captured from a real run.
+name: cargo-test
+description: >
+  Rust projects using `cargo test`. `test_target` is required (the binary
+  name passed to `--test`); `test_name` is optional and filters which tests
+  match. `--nocapture` ensures stdout from tests isn't suppressed so any
+  literal-match assertions still work.
+required_vars:
+  - test_target
+optional_vars:
+  - test_name
+templates:
+  command: "cargo test --test {test_target} {test_name} -- --nocapture"
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "test result: FAILED"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "test result: ok\\."
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "test result: ok\\."
+    timeout_seconds: 1800

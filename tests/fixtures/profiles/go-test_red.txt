@@ -1,0 +1,8 @@
+=== RUN   TestEncodeFiniteBigDecimal
+    encoder_test.go:42: encode returned Infinity for 1E400
+--- FAIL: TestEncodeFiniteBigDecimal (0.00s)
+=== RUN   TestEncodeZero
+--- PASS: TestEncodeZero (0.00s)
+FAIL
+exit status 1
+FAIL    example.com/encoder     0.012s

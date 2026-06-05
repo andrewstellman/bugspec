@@ -50,7 +50,7 @@ def test_version_flag() -> None:
     r = runner.invoke(cli, ["--version"])
     assert r.exit_code == 0
     assert "bugspec" in r.output
-    assert "0.2.0" in r.output
+    assert "0.3.0" in r.output
 
 
 def test_help_shows_only_v020_subcommands() -> None:
@@ -232,7 +232,7 @@ def test_process_dir_dry_run_writes_batch_outcome(
     batch_outcome = two_spec_batch_dir / "batch_outcome.yaml"
     assert batch_outcome.exists()
     data = yaml.safe_load(batch_outcome.read_text())
-    assert data["tool_version"] == "0.2.0"
+    assert data["tool_version"] == "0.3.0"
     assert data["total"] == 2
     assert len(data["specs"]) == 2
     bug_ids = {r["bug_id"] for r in data["specs"]}

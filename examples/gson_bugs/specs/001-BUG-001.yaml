@@ -1,10 +1,22 @@
 # Spec for BUG-001 — JsonTreeWriter BigDecimal/BigInteger overflow.
-# Migrated from gson_prs/create_gson_prs.sh (parallel-arrays BASH script).
-# See design/Upstream_PR_Tool_Design.md for the schema authoritative reference.
+#
+# v0.3.0 migration: switched from explicit per-step `command`/`expected_*`
+# fields to `profile: maven` + a top-level `vars:` block. Backwards-compatible:
+# any field below explicitly set at the step level still overrides the profile.
 
 # Required: bug identity (stable ID used in branch / log / outcome filenames).
 bug_id: BUG-001
 title: "JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter"
+
+# v0.3.0: profile + vars. The maven profile renders
+#   `mvn -pl {module} test -Dtest={test_class} -B`
+# and fills in `expected_exit`, `expected_stdout_match_regex` (the canonical
+# discriminating "Tests run: N, Failures/Errors: ..." check), and the 1800s
+# timeout for each test step.
+profile: maven
+vars:
+  module: gson
+  test_class: Bug001RegressionTest
 
 # Required: upstream + fork identity.
 # `upstream` is the PR target; `fork` is where we push from.
@@ -65,26 +77,22 @@ green_commits:
       Existing tests (ToNumberPolicyTest, JsonTreeWriterTest, etc.) continue
       to pass; the new Bug001RegressionTest now passes.
 
-# Required: test verification. `red_test` must FAIL before the fix; `green_test`
-# must PASS after, AND match the "Tests run: [1-9]" idiom to catch the
-# zero-tests-matched footgun.
-red_test:
-  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
-  expected_exit: nonzero
-  timeout_seconds: 1800
+# Required: test verification. With `profile: maven`, the command + expected
+# exit + tests-ran regex + timeout are all filled in from the profile's
+# `red_test` / `green_test` defaults. Specify only fields you want to
+# override.
+red_test: {}
 
-green_test:
-  command: "mvn -pl gson test -Dtest=Bug001RegressionTest -B"
-  expected_exit: zero
-  expected_stdout_match_regex: "Tests run: [1-9]"
-  timeout_seconds: 1800
+green_test: {}
 
-# Optional: adjacent suites — run after green to verify no regression.
+# Optional: adjacent suites — run after green to verify no regression. The
+# `vars:` block here overrides the top-level `test_class` for THIS step only,
+# so the rendered command targets the two adjacent JUnit classes instead of
+# the regression test.
 sanity_tests:
   - name: "JsonTreeWriter + ToNumberPolicy"
-    command: "mvn -pl gson test -Dtest=JsonTreeWriterTest,ToNumberPolicyTest -B"
-    expected_exit: zero
-    timeout_seconds: 1800
+    vars:
+      test_class: "JsonTreeWriterTest,ToNumberPolicyTest"
 
 # Required: PR opening params (passed straight to `gh pr create`).
 pr:

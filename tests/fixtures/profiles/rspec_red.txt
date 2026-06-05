@@ -1,0 +1,23 @@
+Run options: include {:full_description=>/encodes finite BigDecimal/}
+
+Encoder
+  encodes finite BigDecimal (FAILED - 1)
+  encodes zero
+
+Failures:
+
+  1) Encoder encodes finite BigDecimal
+     Failure/Error: expect(encoder.encode(BigDecimal("1E400"))).to eq("1E400")
+
+       expected: "1E400"
+            got: "Infinity"
+
+       (compared using ==)
+     # ./spec/encoder_spec.rb:42:in `block (2 levels) in <top (required)>'
+
+Finished in 0.012 seconds (files took 0.21 seconds to load)
+3 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/encoder_spec.rb:41 # Encoder encodes finite BigDecimal

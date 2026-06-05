@@ -1,0 +1,30 @@
+# dotnet-nunit profile — .NET / NUnit runner via `dotnet test`.
+#
+# Source: canonical `dotnet test` summary for NUnit projects. NUnit's console
+# logger emits "Tests Passed: N" / "Tests Failed: M" lines plus the same
+# "Passed!"/"Failed!" banner used by other dotnet test SDKs.
+name: dotnet-nunit
+description: >
+  .NET projects using the NUnit test framework via `dotnet test`. `project`
+  is the path to the test csproj or solution; `test_class` filters by
+  fully-qualified name. NUnit's logger includes both a "Passed!"/"Failed!"
+  banner and a "Tests Passed: N" / "Tests Failed: M" tally line.
+required_vars:
+  - project
+  - test_class
+optional_vars: []
+templates:
+  command: 'dotnet test {project} --filter "FullyQualifiedName~{test_class}" --logger "console;verbosity=normal"'
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "Failed!|Tests Failed:\\s+[1-9]"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Passed!|Tests Passed:\\s+[1-9]"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Passed!|Tests Passed:\\s+[1-9]"
+    timeout_seconds: 1800

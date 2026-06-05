@@ -1,0 +1,33 @@
+# pytest profile — Python's de-facto unit test runner.
+#
+# The command template supports module/class/method targeting via pytest's
+# `path::class::method` node-id syntax. If `test_class` and `test_method` are
+# omitted the template renders just `{test_path}` (whole-file run).
+# Verified against canonical pytest output (see fixtures); the per-test summary
+# line is "<N> passed" / "<N> failed in <duration>" — the regexes anchor on the
+# count.
+name: pytest
+description: >
+  pytest projects with the standard short-summary footer. `test_path` is
+  required; `test_class` and `test_method` are optional and append to the
+  pytest node-id via the `::` separator when provided.
+required_vars:
+  - test_path
+optional_vars:
+  - test_class
+  - test_method
+templates:
+  command: "pytest {test_path}::{test_class}::{test_method} -v"
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "[1-9]\\d* failed"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "=+ \\d+ passed(?:, \\d+ skipped)? in "
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "=+ \\d+ passed(?:, \\d+ skipped)? in "
+    timeout_seconds: 1800

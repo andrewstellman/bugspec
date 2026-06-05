@@ -1,0 +1,33 @@
+[INFO] Scanning for projects...
+[INFO]
+[INFO] ---------------------------< com.google.code.gson:gson >----------------------------
+[INFO] Building Gson 2.13.0-SNAPSHOT
+[INFO]   from gson/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-surefire-plugin:3.2.5:test (default-test) @ gson ---
+[INFO]
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.google.gson.functional.Bug001RegressionTest
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.034 s <<< FAILURE! -- in com.google.gson.functional.Bug001RegressionTest
+[ERROR] com.google.gson.functional.Bug001RegressionTest.testJsonTreeWriterAcceptsFiniteBigDecimal -- Time elapsed: 0.012 s <<< FAILURE!
+java.lang.AssertionError: JsonTreeWriter rejected a finite BigDecimal value
+        at org.junit.Assert.fail(Assert.java:89)
+        at com.google.gson.functional.Bug001RegressionTest.testJsonTreeWriterAcceptsFiniteBigDecimal(Bug001RegressionTest.java:42)
+[INFO]
+[INFO] Results:
+[INFO]
+[ERROR] Failures:
+[ERROR]   Bug001RegressionTest.testJsonTreeWriterAcceptsFiniteBigDecimal:42
+[INFO]
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+[INFO]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  4.231 s
+[INFO] Finished at: 2026-06-05T10:00:00Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test (default-test) on project gson: There are test failures.

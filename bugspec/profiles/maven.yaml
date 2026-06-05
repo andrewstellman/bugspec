@@ -1,0 +1,29 @@
+# Maven (Java/JVM) profile — JUnit-style runner output.
+#
+# Verified against the canonical Maven Surefire/Failsafe console output;
+# fixtures captured from real runs of the Bug001RegressionTest in gson
+# (see tests/fixtures/profiles/maven_{red,green}.txt).
+name: maven
+description: >
+  Maven projects with JUnit-style output. Targets a single module via -pl and
+  a single test class (or comma-separated list) via -Dtest. Batch mode (-B)
+  suppresses interactive prompts so output is stable for regex matching.
+required_vars:
+  - module
+  - test_class
+optional_vars: []
+templates:
+  command: "mvn -pl {module} test -Dtest={test_class} -B"
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "Tests run: [1-9]\\d*,.*(?:Failures|Errors): [1-9]"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Tests run: [1-9]\\d*, Failures: 0, Errors: 0"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "Tests run: [1-9]\\d*, Failures: 0, Errors: 0"
+    timeout_seconds: 1800

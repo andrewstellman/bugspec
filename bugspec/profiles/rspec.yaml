@@ -1,0 +1,29 @@
+# rspec profile — Ruby's RSpec test runner.
+#
+# Source: canonical RSpec progress + summary output. The footer is
+# "N examples, M failures" with "0 failures" on success and ">=1 failures"
+# on failure.
+name: rspec
+description: >
+  Ruby RSpec projects, invoked via `bundle exec rspec`. `test_path` is
+  required (file or directory); `test_name` is optional and is passed as
+  `-e` to filter by example description substring.
+required_vars:
+  - test_path
+optional_vars:
+  - test_name
+templates:
+  command: 'bundle exec rspec {test_path} -e "{test_name}"'
+defaults:
+  red_test:
+    expected_exit: nonzero
+    expected_stdout_match_regex: "[1-9][0-9]* (?:failures?|examples? failed)"
+    timeout_seconds: 1800
+  green_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "0 failures"
+    timeout_seconds: 1800
+  sanity_test:
+    expected_exit: zero
+    expected_stdout_match_regex: "0 failures"
+    timeout_seconds: 1800
