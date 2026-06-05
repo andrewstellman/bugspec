@@ -49,7 +49,7 @@ def test_version_flag() -> None:
     runner = CliRunner()
     r = runner.invoke(cli, ["--version"])
     assert r.exit_code == 0
-    assert "upstream-pr-tool" in r.output
+    assert "bugspec" in r.output
 
 
 def test_help_shows_subcommands() -> None:

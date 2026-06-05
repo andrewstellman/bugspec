@@ -1,4 +1,4 @@
-"""click-based CLI for upstream-pr-tool.
+"""click-based CLI for bugspec.
 
 Surface per the design v2 "CLI surface" section. Four subcommands:
 
@@ -63,7 +63,7 @@ def _load_spec(spec_path: pathlib.Path) -> BugSpec:
 
 
 @click.group()
-@click.version_option(version=__version__, prog_name="upstream-pr-tool")
+@click.version_option(version=__version__, prog_name="bugspec")
 def cli() -> None:
     """Automate the file-an-upstream-PR workflow from a YAML bug spec."""
 

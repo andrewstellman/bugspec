@@ -1,4 +1,4 @@
-"""Pydantic v2 models for the upstream-pr-tool YAML spec format.
+"""Pydantic v2 models for the bugspec YAML spec format.
 
 Schema source of truth: design/Upstream_PR_Tool_Design.md (v2 post-Council),
 "Spec format / Schema" section. Every field in the design's example YAML is

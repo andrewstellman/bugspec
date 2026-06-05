@@ -1,4 +1,4 @@
-"""Terminal step-marker output for upstream-pr-tool.
+"""Terminal step-marker output for bugspec.
 
 This module is orthogonal to `subprocess_runner` — the subprocess discipline
 (streaming-to-disk + ring buffer + env hardening + timeouts) is unchanged.

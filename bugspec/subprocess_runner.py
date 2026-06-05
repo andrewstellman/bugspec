@@ -1,4 +1,4 @@
-"""Central subprocess abstraction for upstream-pr-tool.
+"""Central subprocess abstraction for bugspec.
 
 Implements all six disciplines from the design's "Subprocess management"
 section:
