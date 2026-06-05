@@ -123,3 +123,336 @@ The byte-equality test is not enforced by CI yet (single-developer project as of
 ## Council protocols
 
 This repo uses the worker-self-Council Protocol 1 from QPB's `DEVELOPMENT_PROCESS.md`. Each instruction-driven change spawns three panelists in parallel via the `Task` tool, gets their independent verdicts, and synthesizes them in `reviews/v<NNN>_self_council/synthesis.md` before filing the review-request. See QPB's [`DEVELOPMENT_PROCESS.md`](https://github.com/andrewstellman/quality-playbook/blob/main/ai_context/DEVELOPMENT_PROCESS.md) for the full Protocol 1 spec.
+
+## Filing your first PR end-to-end
+
+This walkthrough assumes you have:
+- A target repo (e.g., google/gson) and a regression test that reproduces a
+  real bug
+- A fix patch that makes the regression test pass
+- A fork of the target repo (or willingness to let bugspec create one)
+- `gh` CLI installed and authenticated with `repo` scope
+- `git config user.name` and `user.email` set
+
+### Step 1: Author the spec
+
+Create `examples/<repo>_bugs/specs/00N-BUG-00N.yaml`. A complete profile-based
+spec for a maven target with Spotless looks like (excerpted from
+`examples/gson_bugs/specs/002-BUG-002.yaml`):
+
+```yaml
+bug_id: BUG-002
+title: "MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 read-side)"
+
+profile: maven
+vars:
+  module: gson
+  test_class: Bug002RegressionTest
+
+pre_test_command: "mvn -pl {module} spotless:check"
+pre_test_suggested_fix: "mvn -pl {module} spotless:apply"
+
+upstream:
+  owner: google
+  repo: gson
+  base_branch: main
+
+fork:
+  owner: andrewstellman
+  repo: gson
+  clone_dir: ~/Documents/gson-fork
+
+artifacts:
+  red_patch: ../patches/BUG-002-regression-test.patch
+  green_patches:
+    - ../patches/BUG-002-fix.patch
+  pr_body: ../pr_descriptions/BUG-002.md
+  writeup: ../writeups/BUG-002.md
+
+branch: qpb/bug-002-map-duplicate-keys-write
+
+red_commit:
+  message: |
+    test: add failing test for Map serialization duplicate-key emission
+
+    ...
+green_commits:
+  - message: |
+      fix: MapTypeAdapterFactory rejects duplicate keys on write
+
+      ...
+
+red_test: {}
+green_test: {}
+
+sanity_tests:
+  - name: "Map + JsonTreeWriter"
+    vars:
+      test_class: "MapTest,JsonTreeWriterTest"
+
+pr:
+  title: "fix: MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 read-side)"
+  draft: false
+  labels: []
+```
+
+Key fields:
+- `profile: maven` — picks up command + regex + exit defaults
+- `vars: {module: ..., test_class: ...}` — the per-bug substitutions
+- `pre_test_command: "mvn -pl {module} spotless:check"` — catches style violations
+  before pass 1 ships commits
+- `red_test: {}` and `green_test: {}` — empty blocks mean "use profile defaults"
+- `sanity_tests[*].vars.test_class` — local override for adjacent suite
+
+### Step 2: Place the patches
+
+- `examples/<repo>_bugs/patches/BUG-00N-regression-test.patch` — the red patch
+- `examples/<repo>_bugs/patches/BUG-00N-fix.patch` — the green patch
+- (Both should already be style-compliant per the target repo's conventions —
+  see "Patch authoring conventions" below.)
+
+### Step 3: Lint the spec
+
+```
+bugspec validate examples/<repo>_bugs/specs/00N-BUG-00N.yaml
+bugspec show examples/<repo>_bugs/specs/00N-BUG-00N.yaml
+```
+
+`show` prints the resolved spec with `← from profile template` provenance
+annotations. Verify the rendered commands match what you'd expect.
+
+### Step 4: Dry-run
+
+```
+bugspec process examples/<repo>_bugs/specs/00N-BUG-00N.yaml --dry-run
+```
+
+This prints the 15-step plan without executing. Verify:
+- Step 10 (pre_test_check) shows the right `spotless:check` command
+- Step 11 (red_test) and step 14 (green_test) show the right mvn invocations
+- The `gh pr create` line at the end (step 17) targets the right repo + branch
+
+### Step 5: Live pass 1
+
+```
+bugspec process examples/<repo>_bugs/specs/00N-BUG-00N.yaml
+```
+
+Runs steps 1-15. Expected outcome:
+- Pre_test_check passes (no style violations)
+- Red test fails as expected (your regression test catches the bug)
+- Green test passes (your fix resolves it)
+- Sanity tests pass (no regression)
+- Annotated tree shows verdict + matched lines + log paths
+- Footer prints the pass-2 command for copy-paste
+
+If pre_test_check FAILS, the workflow halts with a suggested fix command. Run
+that command, then either `bugspec abort` + re-run, or update the patch source
+to be style-compliant from the start.
+
+### Step 6: Inspect the logs
+
+```
+ls examples/<repo>_bugs/specs/logs/BUG-00N/
+cat examples/<repo>_bugs/specs/logs/BUG-00N/step11.red-test.stdout.log
+```
+
+The red-test log should show the failing assertion. The green-test log should
+show passing.
+
+### Step 7: Live pass 2
+
+When you're confident:
+```
+bugspec process examples/<repo>_bugs/specs/00N-BUG-00N.yaml
+```
+
+This detects PASS1_COMPLETE state and runs steps 16-18: push branch + open PR.
+
+The output prints the PR URL and an explanation of CI plus the `bugspec check
+--watch` command. Copy-paste that command.
+
+### Step 8: Watch CI
+
+```
+bugspec check examples/<repo>_bugs/specs/00N-BUG-00N.yaml --watch
+```
+
+Live-updating table of CI check status. Most projects take 3-10 min. Watch
+until terminal (all checks pass/fail/cancel).
+
+### Step 9: Handle CI failures (if any)
+
+If `bugspec check --watch` exits with failures, it auto-generates a fix-prompt
+markdown package. Hand it to your AI assistant of choice:
+
+```
+claude --max-turns 30 < examples/<repo>_bugs/specs/logs/BUG-00N/ci_fix_prompt_<timestamp>.md
+```
+
+The AI proposes fixes. Apply them either by:
+- Editing the patch source in bugspec, then `bugspec abort` + `bugspec process` (clean)
+- Or manually `mvn spotless:apply` + amend + force-push in the fork (fast)
+
+### Step 10: PR review + merge
+
+Once CI is green, the PR is in the maintainer's queue. bugspec's job is done.
+Periodic `bugspec check` (no `--watch`) snapshot is useful if maintainers
+request changes — though responding to review comments is a manual operation.
+
+## Common CI failure modes per profile — cheat sheet
+
+When authoring a spec for a target repo, check what the repo's CI enforces.
+Look at `.github/workflows/*.yml`, the package manifest (pom.xml, package.json,
+Cargo.toml, etc.), and any `CONTRIBUTING.md` style section. Set
+`pre_test_command` to the corresponding check.
+
+### maven
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| Spotless + google-java-format | `mvn -pl {module} spotless:check` |
+| Checkstyle | `mvn -pl {module} checkstyle:check` |
+| fmt-maven-plugin | `mvn -pl {module} fmt:check` |
+| nothing | leave unset |
+
+Typical violations:
+- Spotless: single-line try-catch must be multi-line; one-line Javadoc must
+  be reflowed; import ordering; AnnotationPosition
+- Checkstyle: import order; line length; specific tag requirements
+
+### pytest
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| Black | `black --check {test_path}` |
+| Ruff | `ruff check {test_path}` |
+| flake8 | `flake8 {test_path}` |
+| nothing | leave unset |
+
+### jest
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| Prettier | `prettier --check {test_path}` |
+| ESLint | `eslint {test_path}` |
+| Combined lint script | `npm run lint` |
+| nothing | leave unset |
+
+### go-test
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| gofmt | `gofmt -l {test_path}` (non-empty output = failure) |
+| goimports | `goimports -l {test_path}` |
+| golangci-lint | `golangci-lint run {test_path}` |
+| nothing | leave unset |
+
+### cargo-test
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| rustfmt | `cargo fmt -- --check` |
+| clippy | `cargo clippy -- -D warnings` |
+| nothing | leave unset |
+
+### dotnet-xunit / dotnet-nunit / dotnet-mstest
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| dotnet format | `dotnet format --verify-no-changes` |
+| StyleCop | `dotnet build -warnaserror` (covers SA-rule violations) |
+| nothing | leave unset |
+
+### rspec
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| RuboCop | `rubocop --check` (or `bundle exec rubocop`) |
+| StandardRB | `standardrb` |
+| nothing | leave unset |
+
+### sbt
+
+| Target repo uses... | pre_test_command |
+|---|---|
+| scalafmt | `sbt scalafmtCheck` |
+| scalafix | `sbt "scalafixAll --check"` |
+| WartRemover (warn-as-error) | covered by `sbt compile` (no separate hook) |
+| nothing | leave unset |
+
+When in doubt, run the target repo's CI command for the corresponding job
+locally with a small no-op edit, see what fires, and use the most surgical
+check command that catches it. The pre_test_command is meant to be the
+quickest check that simulates what CI will run — not a full `mvn verify`
+which can take 10+ minutes.
+
+## Patch authoring conventions
+
+bugspec's patches in `examples/<repo>_bugs/patches/*.patch` should be
+style-compliant against the target repo's conventions from the start. The
+pre_test_command hook is a safety net, not a substitute for clean patches.
+
+### Generated patches (QPB-discovered bugs)
+
+When QPB v1.5.9+ generates a regression-test patch as part of its Phase 7
+output, the patch should:
+- Start with the target repo's standard license header (Apache 2.0 for most
+  Google repos; check existing files in the target tree)
+- Match the target repo's formatter style (run the formatter on the generated
+  file before saving)
+- Use the target repo's existing test conventions (test framework, assertion
+  library — e.g., Truth for gson, not raw JUnit asserts; pytest fixtures, not
+  setup/teardown methods)
+
+### Authored-by-hand patches
+
+For patches authored without QPB, the same conventions apply. After authoring,
+verify by applying the patch to a clean fork checkout and running the target
+repo's format/lint command. If it fails, update the patch.
+
+### When the target repo's style is not the spec author's style
+
+Don't compromise. The patch will land in the target repo and live there
+forever. Match the target's conventions even when they conflict with your
+personal preferences — and especially when they're enforced by CI.
+
+## Recovering from CI failures
+
+When the PR's CI fails (often a style/format violation that didn't surface in
+local tests), bugspec offers two recovery paths.
+
+### Path A — bugspec abort + re-run (cleaner)
+
+1. Run `bugspec check <spec>` to generate the fix-prompt package
+2. Hand the package to an AI assistant to propose patch updates
+3. Apply the fixes to the patch source in bugspec
+4. `bugspec abort <spec>` — deletes the local branch + marks outcome ABORTED
+5. `bugspec process <spec>` — fresh pass 1 with the corrected patches
+6. Inspect logs, verify pre_test_check now passes
+7. `bugspec process <spec>` — pass 2 force-pushes to update the PR
+
+Pros: patch source stays clean for future re-runs; ties the recovery into
+bugspec's normal flow. Cons: more steps; longer waiting through the test runs.
+
+### Path B — manual force-push (faster)
+
+1. cd to the fork's clone dir
+2. git checkout the PR branch
+3. Run the suggested fix command directly (e.g., `mvn spotless:apply -pl gson`)
+4. git diff — verify only formatting changed
+5. git commit -a --amend --no-edit — fold the fix into the existing commit
+6. git push -f origin <branch> — updates the PR
+
+Pros: ~2 minutes. Cons: patch source in bugspec is still wrong; next re-run
+will repeat the failure unless you also sync the fix back to the patch file.
+
+### When to use which
+
+- Use Path B for one-off urgent fixes when patch source isn't yet a concern
+  (e.g., first-PR validation when the suite is still small)
+- Use Path A when the patch source is a long-lived artifact you'll re-run
+  against, or when multiple specs share the same style issue and the patch
+  source needs a consistent fix
+- Either way, eventually update the patch source so the lesson is preserved
+  for future operators

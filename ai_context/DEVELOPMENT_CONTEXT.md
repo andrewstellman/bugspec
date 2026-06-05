@@ -25,6 +25,49 @@ The standard + reference CLI design predate the rename: design v1 was authored i
 - **No in-process editor.** Several v0.2.0 design alternatives proposed launching `$EDITOR` on the spec mid-run when something looked wrong. Decision: don't. The operator's own choice of editor + the post-pass-1 edit-and-rerun cycle is simpler. The tool's job is to RUN the spec and report; the operator owns the spec.
 - **Substrate immutability.** `bugspec/subprocess_runner.py` (~190 LOC; streams subprocess output to disk with a ring buffer, hardens env, applies timeouts) was Council-verified in v0.1.0 and frozen as of commit `053daaf`. Cross-platform behaviour (macOS / Linux / Windows / git-bash) is delicate and the cost of regressions is high. Changes to that file go through a separate substrate-update protocol with cross-platform verification and an opt-in version bump.
 
+### v0.3.x decisions
+
+**Profile system at the SPEC level, not the substrate level.** Profiles
+encapsulate "this is a maven/JUnit project" — the test command shape, the
+default regex, the exit code expectation. They do NOT encapsulate "this
+project uses Spotless with google-java-format" — that's per-project, not
+per-language. The profile layer stays focused on test runner mechanics.
+
+**Pre_test_command at the SPEC level, not the profile level.** Considered
+adding `pre_test_command` as a profile default (e.g., maven → `mvn spotless:check`),
+but rejected because: (a) not all maven projects use Spotless; (b) the wrong
+default that fires on every maven spec causes more friction than it saves; (c)
+the spec author already knows what the target repo enforces. The conventional
+values live in TOOLKIT.md's cheat sheet, not in profiles.
+
+**Considered and rejected — auto-detect formatters.** A heuristic could scan
+the target repo for `<spotless>` in pom.xml, `.prettierrc`, `pyproject.toml`,
+etc., and infer the right pre_test_command. Rejected because: heuristics fail
+in surprising ways (multiple formatters configured; non-default plugin id;
+formatter conditional on a profile); operators learning "what bugspec does
+automatically" is harder than "what bugspec asks you to declare"; explicit
+declarations also act as documentation of repo conventions.
+
+**Considered and rejected — per-spec-directory `bugspec_conventions.yaml`.**
+A second-layer config file that all specs in a directory inherit. Rejected for
+v0.3.1 because the inheritance machinery (which fields cascade, which override)
+is its own surface area, and the per-spec duplication for 4-spec bug suites
+isn't actually painful. May reconsider if bug suites grow to 20+ specs.
+
+**Considered and rejected — `bugspec fix` verb that pipes to AI.** A subcommand
+that takes the fix-prompt package and invokes `claude` / `codex` / etc.
+directly. Rejected because the operator's tool of choice is opaque to bugspec,
+the AI tool's CLI signature changes, and a fragile coupling buys little over
+`claude < fix_prompt.md`. The package is the deliverable; the AI tool choice
+is the operator's.
+
+**Detector registry — moderate scope, not aggressive auto-fix.** The 20
+detectors extract file paths + violation excerpt + suggested fix command,
+but don't attempt to auto-generate the corrected file. That's deliberately
+the AI assistant's job (it has more context about the bug + the target repo
+than bugspec's pattern matcher can ever credibly synthesize). Detectors stay
+focused on diagnosis, not remediation.
+
 ## Out of scope / deferred
 
 These were considered for inclusion and deliberately deferred. Don't build them as part of a normal instruction unless explicitly told to.
@@ -42,7 +85,160 @@ These were considered for inclusion and deliberately deferred. Don't build them 
 
 - **v0.2.1 B1** — Silently-swallowed `git branch -D` errors. `_force_reset` and `abort_spec` both wrap the `branch_delete` call in `try / except: pass` for "branch already gone" robustness, but the catch is overly broad — a `git`-permission failure would swallow silently. Tracked for a future polish pass.
 - **v0.2.1 B2** — `outcome.yaml` location assumption. The state machine assumes `<spec_dir>/<bug_id>.outcome.yaml`; if the operator moves the spec mid-flight, state-detection breaks. Document at the top of `outcome.py` and accept (operators don't move specs mid-flight in practice).
-- **v0.3.1 NITs to be added here as identified.**
+
+## Known v0.3.2 polish NITs
+
+Populated from v0.3.1's self-Council deferral list (13 items from instruction
+199's `reviews/v199_self_council/synthesis.md`). All non-blocking; bundled for
+the next polish pass.
+
+**From Panelist A (pre_test + schema):**
+
+- **A1** — `green_test.pre_test_command` is silently dead. The schema allows
+  it (CommandSpec accepts the field) but the resolver only reads the top-level
+  / red_test override. Either constrain the schema to reject the dead field or
+  wire the green-side override through `effective_pre_test_command()`.
+- **A2** — Dry-run evidence row labels pre_test_check as `SKIPPED` even when
+  the command IS configured. The actual step output renders correctly; the
+  evidence-row label is cosmetic.
+- **A3** — `_substitute_vars` defensive `except` clause is dead code (the
+  inner `format()` call's exceptions are already caught upstream by the
+  `_SafeFormatDict` `__missing__` handler).
+
+**From Panelist B (detectors + check + substrate):**
+
+- **B1** — `gh` subprocess calls in `ci_check.py` have no per-call `timeout=`
+  parameter. The watch-mode `--timeout` flag bounds the whole loop but a
+  single hung gh call could still wedge for the full duration.
+- **B2** — Two cross-rejection tests use the SAME unrelated source fixture
+  across detectors (rspec_test's `_unrelated.txt` mirrors pytest_test's).
+  Acceptable; cleaner would be distinct unrelated sources per detector to
+  catch accidental cross-match.
+- **B3** — `parse()` methods generally exit on first match, skipping
+  subsequent independent failures in the same log. Rare for CI but possible
+  (a single mvn run could emit Spotless AND junit failures; only the first
+  would be detected).
+- **B4** — `ParsedFailure.confidence` field is rendered into the fix-prompt
+  but not used as a sort/filter signal. Medium-confidence detectors could be
+  pushed below high-confidence ones, or filterable via a `--min-confidence`
+  flag.
+
+**From Panelist C (fix prompt + UX + docs):**
+
+- **C1** — `CheckSummary.elapsed` field exists but isn't rendered in the CI
+  status table. Instruction 199 mentioned an "elapsed" column; the field
+  populates but the renderer skips it.
+- **C2** — The "After the fix, update the patch source" callout in the
+  fix-prompt only references the red patch, not the green patches. Multi-fix
+  specs would need a multi-pointer callout.
+- **C3** — `fix_prompt_filename()` is called twice during render with a
+  potential ≤1s clock drift between the CLI write-path and
+  `_render_file_locations`. Cosmetic (the rendered timestamp may differ from
+  the filename's timestamp by one second).
+- **C4** — Minor wording reflow in the post-pass-2 banner (Panelist C found
+  one sentence that reads awkwardly when truncated to terminal width).
+- **C5** — `bugspec --help` truncates the `check` subcommand summary with an
+  ellipsis at Click's default terminal width. Either set `max_content_width`
+  on the Click group or shorten the summary.
+- **C6** — README abbreviates the 20-detector list as "Spotless, Prettier,
+  ... etc." Some operators looking for "is detector X in the list" want the
+  full enumeration.
+
+**Carried forward from earlier deferrals:**
+
+- **v0.2.1 B1** (already listed above) — silently-swallowed `branch_delete` errors.
+- **v0.2.1 B2** (already listed above) — `outcome.yaml` location assumption.
+- **v0.3.0 (from 198 backlog)** — `pyproject.toml` license field MIT/Apache 2.0
+  discrepancy (one-line fix; Panelist C NIT-2 from 198).
+- **v0.3.0 (from 198 backlog)** — `bugspec show` provenance annotation
+  alignment cosmetic (Panelist C NIT-3 from 198).
+
+## Case study: BUG-001's path to merge
+
+The first real bugspec-filed PR (https://github.com/google/gson/pull/3035) was also
+the project's primary stress test. It went through every layer of the tool over
+about 24 hours, surfaced two real design gaps, and shipped with one CI-failure
+recovery cycle. The trajectory is worth documenting because it shows what the
+tool is and isn't yet good at.
+
+### Day 1: First dry-run + UX gaps (v0.1.0 era)
+
+BUG-001's spec was authored against bugspec v0.1.0's explicit-field format. The
+first dry-run revealed three issues:
+- The approval gate was synchronous (in-process y/n prompt) which felt
+  awkward — operators wanted to walk away during the test runs
+- The annotated log tree only showed last-30-lines of stdout; not enough
+  evidence for an operator to verify "did the test actually run?"
+- The maven test commands used `-q` which suppresses the `Tests run:` line,
+  defeating the regex-based "tests actually ran" check
+
+Each gap drove an instruction:
+- 197 (v0.2.0): two-pass UX redesign — replaced the in-process approval gate
+  with a re-run-the-command pattern; annotated tree gained verdict + matched-
+  line evidence; CLI cut to 4 verbs + 2 flags
+- 198 (v0.3.0): profile system — `profile: maven` + `vars` block; removed the
+  per-spec boilerplate that caused the `-q` flag to be inconsistent across
+  red/green; added discriminating regexes that catch "tests-ran AND passed"
+  vs "tests-ran AND failed"
+- 199 (v0.3.1): pre_test_command + `bugspec check` (see next subsection)
+
+### Day 1 evening: The Spotless surprise
+
+After v0.3.0 landed, BUG-001 was re-run end-to-end with the migrated profile-
+based spec. Pass 1: clean. Pass 2: clean. PR #3035 opened.
+
+CI failed on 5 of 7 checks within a minute. Root cause: gson's `mvn verify` runs
+Spotless (with google-java-format GOOGLE style) on JDK 17+, and the
+regression-test patch had two violations:
+- Single-line try-catch blocks (`try { ... } catch (...) { ... }`)
+- One-line Javadoc (`/** Regression test for ... */`)
+
+bugspec's local test runs (`mvn -pl gson test -Dtest=...`) don't trigger
+Spotless. So the workflow successfully verified red→green→sanity AND opened
+the PR AND CI rejected it within 46 seconds.
+
+### Day 1 recovery: Manual force-push
+
+The operator-side recovery path (no tooling) was straightforward but tedious:
+```
+cd ~/Documents/gson-fork
+git checkout qpb/bug-001-jsontreewriter-bigdecimal-overflow
+mvn spotless:apply -pl gson
+git commit -a --amend --no-edit
+git push -f origin qpb/bug-001-jsontreewriter-bigdecimal-overflow
+```
+
+CI re-ran clean (except OSS-Fuzz still running, normal). The PR is now in the
+maintainer's queue.
+
+### Day 2 morning: v0.3.1 closes the gap
+
+The Spotless surprise was the trigger for v0.3.1 (instruction 199):
+- `pre_test_command` spec field catches style violations BEFORE pass 1
+  ships its commits to the fork. For maven projects with Spotless, the
+  conventional setting is `mvn -pl {module} spotless:check`.
+- `bugspec check <spec> [--watch]` subcommand queries `gh pr checks` for the
+  open PR. When CI fails, a 20-detector registry parses the failed logs and
+  generates a self-contained markdown fix-prompt the operator can hand to
+  Claude Code / Cursor / Codex / Aider / any AI assistant.
+- Post-pass-2 message explains CI checks and offers the `bugspec check --watch`
+  command for copy-paste, so the operator's natural next move is observable
+  instead of "wait and see."
+
+If bugspec v0.3.1 had been live when BUG-001 first ran, the Spotless violation
+would have surfaced at step 10 (pre_test_check) with the suggested
+`mvn -pl gson spotless:apply` fix, and the PR would have opened green.
+
+### What this taught us about the tool
+
+- **Local test runs are necessary but not sufficient.** Upstream CI is the
+  authoritative gate; the tool needs hooks to surface what CI will check.
+- **Operator-facing UX is everything.** Synchronous approval gates lose to
+  asynchronous inspect-then-re-run. Buried evidence (last 30 lines of stdout)
+  loses to annotated trees (verdict + matched line + log path).
+- **Failures should bundle their own context.** `bugspec check`'s fix-prompt
+  package is the operator-experience version of: "don't make me hunt through
+  logs and docs; show me what's wrong and what to do about it."
 
 ## Substrate immutability
 

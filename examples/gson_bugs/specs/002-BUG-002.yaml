@@ -6,6 +6,25 @@
 bug_id: BUG-002
 title: "MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 read-side)"
 
+# v0.3.0: profile + vars. The maven profile renders
+#   `mvn -pl {module} test -Dtest={test_class} -B`
+# and fills in `expected_exit`, `expected_stdout_match_regex` (the canonical
+# discriminating "Tests run: N, Failures/Errors: ..." check), and the 1800s
+# timeout for each test step.
+profile: maven
+vars:
+  module: gson
+  test_class: Bug002RegressionTest
+
+# v0.3.1: pre-test gate. gson's CI runs `mvn verify` which includes
+# `spotless:check` against google-java-format. Run that locally BEFORE
+# committing the red test so style violations don't surface only after
+# the PR is open. If the check fails, pass 1 halts with the suggested
+# fix command (also a single mvn invocation) — see the [10/15]
+# pre_test_check step.
+pre_test_command: "mvn -pl {module} spotless:check"
+pre_test_suggested_fix: "mvn -pl {module} spotless:apply"
+
 # Required: upstream + fork identity.
 # `expected_head_sha` is left absent — operator can populate later when
 # regenerating patches against a fresher upstream HEAD.
@@ -61,25 +80,22 @@ green_commits:
       This is a sibling-bug counterpart to the read-side dup-key fix in
       f4d371d (#3006). Existing MapTest, JsonTreeWriterTest suites pass.
 
-# Required: test verification — red must FAIL, green must PASS + match the
-# discriminating "Tests run: N, Failures: 0, Errors: 0" idiom.
-red_test:
-  command: "mvn -pl gson test -Dtest=Bug002RegressionTest -B"
-  expected_exit: nonzero
-  timeout_seconds: 1800
+# Required: test verification. With `profile: maven`, the command + expected
+# exit + tests-ran regex + timeout are all filled in from the profile's
+# `red_test` / `green_test` defaults. Specify only fields you want to
+# override.
+red_test: {}
 
-green_test:
-  command: "mvn -pl gson test -Dtest=Bug002RegressionTest -B"
-  expected_exit: zero
-  expected_stdout_match_regex: "Tests run: [1-9]\\d*, Failures: 0, Errors: 0"
-  timeout_seconds: 1800
+green_test: {}
 
-# Optional: adjacent suites — run after green to verify no regression.
+# Optional: adjacent suites — run after green to verify no regression. The
+# `vars:` block here overrides the top-level `test_class` for THIS step only,
+# so the rendered command targets the two adjacent JUnit classes instead of
+# the regression test.
 sanity_tests:
   - name: "Map + JsonTreeWriter"
-    command: "mvn -pl gson test -Dtest=MapTest,JsonTreeWriterTest -B"
-    expected_exit: zero
-    timeout_seconds: 1800
+    vars:
+      test_class: "MapTest,JsonTreeWriterTest"
 
 # Required: PR opening params (passed straight to `gh pr create`).
 pr:
