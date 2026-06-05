@@ -164,4 +164,4 @@ Originally extracted from the [Quality Playbook](https://github.com/andrewstellm
 
 ## License
 
-MIT.
+Apache 2.0
