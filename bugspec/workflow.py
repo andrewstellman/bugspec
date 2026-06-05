@@ -1,39 +1,54 @@
-"""Per-step workflow orchestration — the 18-step sequence from design v2.
+"""Per-step workflow orchestration — v0.2.0 two-pass model.
 
-Order (reordered per design v2 fix):
-  1. Validate spec
-  2. Auth check
-  3. Dirty-tree check
-  4. Fork or locate
-  5. Fetch upstream + verify SHA (BEFORE destructive ops)
-  6. Sync fork's base branch with upstream
-  7. Create branch off upstream/base
-  8. Apply red patch
-  9. Stage + commit red
-  10. Run red test
-  11. Apply green patches
-  12. Stage + commit greens (one per green_commits entry)
-  13. Run green test
-  14. Run sanity tests
-  15. Evidence display + approval gate
-  16. Push branch
-  17. Open PR
-  18. Record outcome (caller writes outcome file via outcome.write_outcome)
+The v0.1.0 17-step linear workflow is split into:
 
-This module deliberately does NOT execute subprocesses directly — every
-git/gh/test call goes through `git_ops` / `gh_ops` / `test_runners`. That
-makes the module unit-testable with mock injection of those layers.
+  Pass 1 (steps 1-14):
+    1. Validate spec
+    2. Auth check
+    3. Dirty-tree check
+    4. Fork or locate
+    5. Fetch upstream + verify SHA
+    6. Sync base branch
+    7. Create branch
+    8. Apply red patch
+    9. Commit red
+    10. Run red test
+    11. Apply green patches
+    12. Commit greens
+    13. Run green test
+    14. Run sanity tests
+
+  Pass 2 (steps 15-17):
+    15. Push branch
+    16. Open PR
+    17. Record outcome
+
+State dispatch lives in `detect_state` + `process_spec`. The five states:
+
+  FRESH           — no outcome.yaml + no matching branch  → run pass 1
+  PASS1_COMPLETE  — outcome.pass1.status == PASS1_COMPLETE → run pass 2
+  PASS1_HALTED    — outcome.pass1.status == PASS1_FAILED  → refuse
+  BRANCH_MISMATCH — branch HEAD != outcome.head_sha        → refuse
+  ABORTED         — outcome.pass1.status == ABORTED        → treat as FRESH
+
+With `--force`, every non-FRESH state is treated as FRESH (delete branch +
+wipe logs + re-run pass 1).
+
+Subprocess work goes through `git_ops` / `gh_ops` / `test_runners`. This
+module never invokes `subprocess` directly — that's the v0.1.0 substrate
+discipline, preserved.
 """
 
 from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
-from . import gh_ops, git_ops, test_runners
+from . import gh_ops, git_ops, outcome as outcome_mod, test_runners
 from .progress import Progress, progress_ticker
 from .spec import BugSpec
 from .subprocess_runner import SubprocessRunner
@@ -53,6 +68,18 @@ class StepOutcome:
 
 @dataclass
 class WorkflowResult:
+    """Result of running pass 1 (or pass 2) on a spec.
+
+    `status` mirrors v0.1.0 conventions:
+      SHIPPED — pass 1 reached the end successfully (or pass 2 opened PR)
+      FAILED  — verification halted partway
+      SKIPPED — soft skip (e.g. dry-run, SHA mismatch in non-TTY)
+      ABORTED — operator-requested or `--force`-triggered abort
+
+    The state machine in `process_spec` maps SHIPPED-from-pass-1 onto the
+    outcome.yaml `pass1.status: PASS1_COMPLETE` value.
+    """
+
     bug_id: str
     status: Literal["SHIPPED", "ABORTED", "FAILED", "SKIPPED"]
     steps_executed: list[StepOutcome] = field(default_factory=list)
@@ -73,9 +100,13 @@ def _now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _resolve_clone_dir(spec: BugSpec, default_root: pathlib.Path) -> pathlib.Path:
+def _resolve_clone_dir(
+    spec: BugSpec, default_root: pathlib.Path
+) -> pathlib.Path:
     if spec.fork.clone_dir:
-        return pathlib.Path(os.path.expanduser(spec.fork.clone_dir)).resolve()
+        return pathlib.Path(
+            os.path.expanduser(spec.fork.clone_dir)
+        ).resolve()
     return (
         default_root
         / "clones"
@@ -101,47 +132,124 @@ def _dry_run_step(name: str, t0: float, command_desc: str) -> StepOutcome:
     )
 
 
-# --- Main entry point --------------------------------------------------------
+def _spec_log_dir(spec: BugSpec, spec_path: pathlib.Path) -> pathlib.Path:
+    """Default log directory for `spec`: `<spec_dir>/logs/<bug_id>/`."""
+    return pathlib.Path(spec_path).parent / "logs" / spec.bug_id
 
 
-def process_spec(
+# --- State detection ---------------------------------------------------------
+
+
+StateLiteral = Literal[
+    "FRESH",
+    "PASS1_COMPLETE",
+    "PASS1_HALTED",
+    "BRANCH_MISMATCH",
+    "ABORTED",
+]
+
+
+def detect_state(
+    spec: BugSpec,
+    *,
+    spec_path: pathlib.Path,
+    runner: SubprocessRunner | None = None,
+    clone_dir: pathlib.Path | None = None,
+) -> tuple[StateLiteral, dict[str, Any] | None]:
+    """Inspect outcome.yaml + the local branch and return the dispatch state.
+
+    Returns `(state, outcome_data)` where `outcome_data` is the parsed
+    outcome.yaml (or None if absent / unreadable / v0.1.0 schema).
+
+    State priority:
+      1. ABORTED outcome → ABORTED (re-runs treat as FRESH)
+      2. No outcome → FRESH
+      3. PASS1_FAILED outcome → PASS1_HALTED
+      4. PASS1_COMPLETE outcome → check branch HEAD vs head_sha:
+           match → PASS1_COMPLETE; mismatch (or branch missing) → BRANCH_MISMATCH
+    """
+    data = outcome_mod.read_outcome(spec_path, spec.bug_id)
+
+    if data is None:
+        return ("FRESH", None)
+
+    if outcome_mod.is_v01_schema(data):
+        # Legacy outcome — caller logs warning + treats as FRESH.
+        return ("FRESH", None)
+
+    pass1 = data.get("pass1") or {}
+    status = pass1.get("status")
+
+    if status == "ABORTED":
+        return ("ABORTED", data)
+    if status == "PASS1_FAILED":
+        return ("PASS1_HALTED", data)
+    if status != "PASS1_COMPLETE":
+        # Unknown / missing — degrade to FRESH so the operator isn't
+        # blocked by a malformed outcome.
+        return ("FRESH", None)
+
+    # PASS1_COMPLETE — verify the branch still exists and HEAD matches.
+    if runner is None or clone_dir is None:
+        # Caller didn't supply git context — trust the outcome and return
+        # PASS1_COMPLETE; pass 2 will verify before pushing.
+        return ("PASS1_COMPLETE", data)
+
+    try:
+        exists = git_ops.branch_exists(
+            runner,
+            str(clone_dir),
+            spec.branch,
+            log_basename="state.branch-exists",
+        )
+    except Exception:
+        return ("BRANCH_MISMATCH", data)
+    if not exists:
+        return ("BRANCH_MISMATCH", data)
+
+    recorded_head = pass1.get("head_sha")
+    if not recorded_head:
+        return ("PASS1_COMPLETE", data)
+    try:
+        actual_head = git_ops.rev_parse_short(
+            runner,
+            str(clone_dir),
+            f"refs/heads/{spec.branch}",
+            log_basename="state.rev-parse-head",
+        )
+    except Exception:
+        return ("BRANCH_MISMATCH", data)
+    if not (
+        actual_head.startswith(recorded_head)
+        or recorded_head.startswith(actual_head)
+    ):
+        return ("BRANCH_MISMATCH", data)
+    return ("PASS1_COMPLETE", data)
+
+
+# --- Pass 1 ------------------------------------------------------------------
+
+
+def _run_pass1(
     spec: BugSpec,
     *,
     runner: SubprocessRunner,
     dry_run: bool = False,
-    skip_tests: bool = False,
-    auto_approve: bool = False,
     no_fork: bool = False,
     gh_host: str = "github.com",
-    evidence_lines: int = 30,
-    approval_callback: Callable[[BugSpec, dict], str] | None = None,
     progress: Progress | None = None,
 ) -> WorkflowResult:
-    """Run steps 1-17 of the per-step workflow on `spec`.
-
-    Step 18 (outcome file) is the caller's responsibility (caller knows
-    the spec path + tool version + log dir).
-
-    `approval_callback(spec, state) -> str` is consulted at step 15 and
-    must return one of {"y", "n", "s", "r"}. Returning "r" re-runs the
-    sanity tests in place (capped at 3 retries) before re-prompting.
-
-    `progress` is a `Progress` instance used to emit terminal step
-    markers. If `None`, we default-construct one (verbose terminal output).
-    Pass `Progress(quiet=True)` to suppress per-step lines.
-    """
+    """Run pass 1 (steps 1-14) of the v0.2.0 workflow on `spec`."""
     if progress is None:
-        progress = Progress()
+        progress = Progress(total_steps=14)
     target = (
         f"{spec.upstream.owner}/{spec.upstream.repo}:"
         f"{spec.upstream.base_branch}  "
         f"(fork: {spec.fork.owner}:{spec.branch})"
     )
-    # In dry-run mode workflow.py emits dry-run step lines via Progress
-    # directly so the CLI's dry-run path no longer needs to re-render
-    # the steps after the fact. The header tags dry-run runs explicitly
-    # so log scrapers and operators can tell them apart at a glance.
-    progress.spec_header(spec.bug_id, spec.title, target, dry_run=dry_run)
+    progress.spec_header(
+        spec.bug_id, spec.title, target, dry_run=dry_run
+    )
     result = WorkflowResult(
         bug_id=spec.bug_id,
         status="FAILED",
@@ -150,7 +258,7 @@ def process_spec(
     clone_dir = _resolve_clone_dir(spec, runner.log_dir)
 
     try:
-        # --- Step 1: Validate spec (already loaded; double-check artifacts) --
+        # --- Step 1: Validate spec ------------------------------------------
         t0 = time.monotonic()
         progress.step_start(1, "validate_spec")
         missing = spec.validate_artifacts_exist()
@@ -171,7 +279,7 @@ def process_spec(
         progress.step_ok()
         result.steps_executed.append(_record("1.validate_spec", t0))
 
-        # --- Step 2: Auth check ----------------------------------------------
+        # --- Step 2: Auth check ---------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(2, "auth_check", "gh auth status")
@@ -198,7 +306,7 @@ def process_spec(
             progress.step_ok()
             result.steps_executed.append(_record("2.auth_check", t0))
 
-        # --- Step 3: Dirty-tree check ----------------------------------------
+        # --- Step 3: Dirty-tree check ---------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
@@ -252,7 +360,7 @@ def process_spec(
                 )
             )
 
-        # --- Step 4: Fork or locate ------------------------------------------
+        # --- Step 4: Fork or locate -----------------------------------------
         t0 = time.monotonic()
         if no_fork:
             progress.step_start(4, "fork_or_locate")
@@ -319,7 +427,7 @@ def process_spec(
             progress.step_ok(summary)
             result.steps_executed.append(_record("4.fork_or_locate", t0))
 
-        # --- Step 5: Fetch upstream + verify SHA (BEFORE destructive ops) ----
+        # --- Step 5: Fetch upstream + verify SHA ----------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
@@ -358,64 +466,39 @@ def process_spec(
                 )
             result.upstream_head_sha_at_start = sha
             expected = spec.upstream.expected_head_sha
-            if expected and not sha.startswith(expected) and not expected.startswith(sha):
-                is_tty = bool(os.isatty(0)) if hasattr(os, "isatty") else False
-                if not is_tty:
-                    # Non-TTY / batch mode: fail closed.
-                    progress.step_skipped(
-                        f"upstream HEAD {sha} != expected {expected}; "
-                        "non-TTY"
-                    )
-                    result.steps_executed.append(
-                        _record(
-                            "5.fetch_and_verify_sha",
-                            t0,
-                            halted=True,
-                            halt_reason=(
-                                f"upstream HEAD {sha} != expected "
-                                f"{expected}; skipping in non-TTY mode"
-                            ),
-                        )
-                    )
-                    result.status = "SKIPPED"
-                    result.error = (
-                        f"upstream HEAD {sha} != expected {expected}"
-                    )
-                    result.ended_at = _now_iso()
-                    return result
-                # TTY mode: prompt the operator y/n.
-                prompt = (
-                    f"Upstream HEAD is {sha} but spec expects "
-                    f"{expected}. Continue anyway? (y/n) "
+            if (
+                expected
+                and not sha.startswith(expected)
+                and not expected.startswith(sha)
+            ):
+                # v0.2.0 simplification: SHA mismatch always SKIPs (we no
+                # longer prompt mid-run since pass 1 is now the inspect
+                # phase). Operator can re-run with `--force` if they want.
+                progress.step_skipped(
+                    f"upstream HEAD {sha} != expected {expected}"
                 )
-                try:
-                    choice = input(prompt).strip().lower()
-                except EOFError:
-                    choice = ""
-                if choice != "y":
-                    progress.step_skipped(
-                        "HEAD SHA mismatch, operator declined"
+                result.steps_executed.append(
+                    _record(
+                        "5.fetch_and_verify_sha",
+                        t0,
+                        halted=True,
+                        halt_reason=(
+                            f"upstream HEAD {sha} != expected {expected}"
+                        ),
                     )
-                    result.steps_executed.append(
-                        _record(
-                            "5.fetch_and_verify_sha",
-                            t0,
-                            skipped=True,
-                            halt_reason=(
-                                "HEAD SHA mismatch, operator declined"
-                            ),
-                        )
-                    )
-                    result.status = "SKIPPED"
-                    result.error = (
-                        "HEAD SHA mismatch, operator declined"
-                    )
-                    result.ended_at = _now_iso()
-                    return result
+                )
+                result.status = "SKIPPED"
+                result.error = (
+                    f"upstream HEAD {sha} != expected {expected}"
+                )
+                result.ended_at = _now_iso()
+                return result
             progress.step_ok(f"HEAD={sha}")
-            result.steps_executed.append(_record("5.fetch_and_verify_sha", t0))
+            result.steps_executed.append(
+                _record("5.fetch_and_verify_sha", t0)
+            )
 
-        # --- Step 6: Sync fork's base branch with upstream -------------------
+        # --- Step 6: Sync fork's base branch --------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
@@ -462,7 +545,7 @@ def process_spec(
             progress.step_ok()
             result.steps_executed.append(_record("6.sync_base_branch", t0))
 
-        # --- Step 7: Create branch off upstream/base -------------------------
+        # --- Step 7: Create branch ------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
@@ -485,9 +568,6 @@ def process_spec(
             )
         else:
             progress.step_start(7, "create_branch")
-            # Pre-check: branch already present from a prior partial run?
-            # Design contract: prompt (s)kip / (r)ecreate / (a)bort in TTY mode;
-            # fail-closed-and-skip in non-TTY mode.
             already_exists = git_ops.branch_exists(
                 runner,
                 str(clone_dir),
@@ -495,118 +575,31 @@ def process_spec(
                 log_basename="step7.git-branch-exists",
             )
             if already_exists:
-                is_tty = bool(os.isatty(0)) if hasattr(os, "isatty") else False
-                if is_tty:
-                    prompt = (
-                        f"Branch '{spec.branch}' already exists in "
-                        f"{clone_dir}. (s)kip / (r)ecreate / (a)bort? "
-                    )
-                    try:
-                        choice = input(prompt).strip().lower()
-                    except EOFError:
-                        choice = ""
-                    if choice == "s":
-                        progress.step_skipped(
-                            f"branch '{spec.branch}' exists; operator skip"
-                        )
-                        result.steps_executed.append(
-                            _record(
-                                "7.create_branch",
-                                t0,
-                                skipped=True,
-                                halt_reason=(
-                                    f"branch '{spec.branch}' already "
-                                    "exists; operator chose skip"
-                                ),
-                            )
-                        )
-                        result.status = "SKIPPED"
-                        result.error = (
+                # v0.2.0: the state machine handled the "branch exists" case
+                # before we got here. If we still see it here, refuse and
+                # tell the operator to use --force.
+                progress.step_skipped(
+                    f"branch '{spec.branch}' already exists; "
+                    "re-run with --force"
+                )
+                result.steps_executed.append(
+                    _record(
+                        "7.create_branch",
+                        t0,
+                        skipped=True,
+                        halt_reason=(
                             f"branch '{spec.branch}' already exists; "
-                            "operator chose skip"
-                        )
-                        result.ended_at = _now_iso()
-                        return result
-                    elif choice == "r":
-                        git_ops.branch_delete(
-                            runner,
-                            str(clone_dir),
-                            spec.branch,
-                            log_basename="step7.git-branch-delete",
-                        )
-                        # Fall through to checkout below.
-                    elif choice == "a":
-                        progress.step_fail(
-                            f"branch '{spec.branch}' exists; operator abort"
-                        )
-                        result.steps_executed.append(
-                            _record(
-                                "7.create_branch",
-                                t0,
-                                halted=True,
-                                halt_reason=(
-                                    f"branch '{spec.branch}' already "
-                                    "exists; operator chose abort"
-                                ),
-                            )
-                        )
-                        result.status = "ABORTED"
-                        result.error = (
-                            f"branch '{spec.branch}' already exists; "
-                            "operator chose abort"
-                        )
-                        result.ended_at = _now_iso()
-                        return result
-                    else:
-                        # Unrecognized response: treat as abort (safe default).
-                        progress.step_fail(
-                            f"branch '{spec.branch}' exists; "
-                            f"unrecognized choice '{choice}'"
-                        )
-                        result.steps_executed.append(
-                            _record(
-                                "7.create_branch",
-                                t0,
-                                halted=True,
-                                halt_reason=(
-                                    f"branch '{spec.branch}' already "
-                                    f"exists; unrecognized choice "
-                                    f"'{choice}'"
-                                ),
-                            )
-                        )
-                        result.status = "ABORTED"
-                        result.error = (
-                            f"branch '{spec.branch}' already exists; "
-                            f"unrecognized choice '{choice}'"
-                        )
-                        result.ended_at = _now_iso()
-                        return result
-                else:
-                    # Non-TTY: fail closed and skip.
-                    progress.step_skipped(
-                        f"branch '{spec.branch}' exists; non-TTY skip"
+                            "re-run with --force"
+                        ),
                     )
-                    result.steps_executed.append(
-                        _record(
-                            "7.create_branch",
-                            t0,
-                            skipped=True,
-                            halt_reason=(
-                                f"branch '{spec.branch}' already exists; "
-                                "rerun with --force or delete branch "
-                                "manually"
-                            ),
-                        )
-                    )
-                    result.status = "SKIPPED"
-                    result.error = (
-                        f"branch '{spec.branch}' already exists; rerun "
-                        "with --force or delete branch manually"
-                    )
-                    result.ended_at = _now_iso()
-                    return result
-
+                )
+                result.status = "SKIPPED"
+                result.error = (
+                    f"branch '{spec.branch}' already exists; "
+                    "re-run with --force"
+                )
+                result.ended_at = _now_iso()
+                return result
             git_ops.checkout(
                 runner,
                 str(clone_dir),
@@ -618,7 +611,7 @@ def process_spec(
             progress.step_ok(spec.branch)
             result.steps_executed.append(_record("7.create_branch", t0))
 
-        # --- Step 8: Apply red patch -----------------------------------------
+        # --- Step 8: Apply red patch ----------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
@@ -650,7 +643,7 @@ def process_spec(
             progress.step_ok()
             result.steps_executed.append(_record("8.apply_red_patch", t0))
 
-        # --- Step 9: Stage + commit (red) ------------------------------------
+        # --- Step 9: Commit red ---------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
@@ -667,7 +660,8 @@ def process_spec(
                     t0,
                     (
                         f"git -C {clone_dir} add <changed> && "
-                        f"git commit -m '{spec.red_commit.message.splitlines()[0]}'"
+                        f"git commit -m "
+                        f"'{spec.red_commit.message.splitlines()[0]}'"
                     ),
                 )
             )
@@ -697,7 +691,7 @@ def process_spec(
             progress.step_ok(red_sha)
             result.steps_executed.append(_record("9.commit_red", t0))
 
-        # --- Step 10: Run red test -------------------------------------------
+        # --- Step 10: Run red test ------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(10, "red_test", spec.red_test.command)
@@ -707,17 +701,6 @@ def process_spec(
                     t0,
                     skipped=True,
                     halt_reason="dry-run",
-                )
-            )
-        elif skip_tests:
-            progress.step_start(10, "red_test")
-            progress.step_skipped("--skip-tests")
-            result.steps_executed.append(
-                _record(
-                    "10.red_test",
-                    t0,
-                    skipped=True,
-                    halt_reason="--skip-tests",
                 )
             )
         else:
@@ -731,7 +714,6 @@ def process_spec(
                 )
             result.test_results["red"] = red_tv
             if not red_tv.passed:
-                # Red test passing unexpectedly (or matcher failure) → halt.
                 log_path = str(
                     runner.log_dir / "step10.red-test.stdout.log"
                 )
@@ -760,13 +742,8 @@ def process_spec(
             progress.step_ok(f"exit={red_tv.exit_code}")
             result.steps_executed.append(_record("10.red_test", t0))
 
-        # --- Steps 11+12: Apply each green patch and commit it ---------------
-        # Per design v2 step numbering, step 11 is "apply green patches" and
-        # step 12 is "commit greens (one per green_commits entry)". We emit
-        # the progress markers around the whole apply+commit loop so the
-        # operator sees both step numbers in the dotted-leader band; the
-        # underlying subprocess sequence is unchanged (apply-then-commit per
-        # patch, so each patch is one commit).
+        # --- Step 11: Apply green patches -----------------------------------
+        # --- Step 12: Commit greens -----------------------------------------
         if dry_run:
             for i, gp in enumerate(spec.artifacts.green_patches):
                 t0 = time.monotonic()
@@ -829,12 +806,13 @@ def process_spec(
                     log_basename=f"step12.git-rev-parse-{i}",
                 )
                 result.green_commit_shas.append(green_sha)
-            progress.step_ok(f"{len(result.green_commit_shas)} applied")
-            result.steps_executed.append(_record("11.apply_green_patches", t0))
+            progress.step_ok(
+                f"{len(result.green_commit_shas)} applied"
+            )
+            result.steps_executed.append(
+                _record("11.apply_green_patches", t0)
+            )
 
-            # Step 12 marker: all commits already landed inside the loop
-            # above; emit a paired step_start / step_ok so the visible
-            # numbering shows [12/17] commit_green with the resulting SHAs.
             t0 = time.monotonic()
             progress.step_start(12, "commit_green")
             progress.step_ok(", ".join(result.green_commit_shas))
@@ -850,17 +828,6 @@ def process_spec(
                     t0,
                     skipped=True,
                     halt_reason="dry-run",
-                )
-            )
-        elif skip_tests:
-            progress.step_start(13, "green_test")
-            progress.step_skipped("--skip-tests")
-            result.steps_executed.append(
-                _record(
-                    "13.green_test",
-                    t0,
-                    skipped=True,
-                    halt_reason="--skip-tests",
                 )
             )
         else:
@@ -900,230 +867,190 @@ def process_spec(
             progress.step_ok(f"exit={green_tv.exit_code}")
             result.steps_executed.append(_record("13.green_test", t0))
 
-        # --- Steps 14+15: Sanity tests + approval gate (loops on `r`) -------
-        # Wrap steps 14 (sanity tests) + 15 (approval gate) in a re-run loop
-        # so the operator can answer `r` to re-run sanity tests in place.
-        # Capped at 3 retries to prevent an infinite loop.
-        MAX_RERUNS = 3
-        rerun_count = 0
-        decision = "y"
-        approval_recorded = False
-        while True:
-            # --- Step 14: Run sanity tests -----------------------------------
-            t0 = time.monotonic()
-            result.test_results["sanity"] = []
-            if dry_run:
-                progress.dry_run_step(
-                    14,
-                    "sanity_tests",
-                    f"{len(spec.sanity_tests)} sanity test(s)",
+        # --- Step 14: Run sanity tests --------------------------------------
+        t0 = time.monotonic()
+        result.test_results["sanity"] = []
+        if dry_run:
+            progress.dry_run_step(
+                14,
+                "sanity_tests",
+                f"{len(spec.sanity_tests)} sanity test(s)",
+            )
+            result.steps_executed.append(
+                _record(
+                    "14.sanity_tests",
+                    t0,
+                    skipped=True,
+                    halt_reason="dry-run",
                 )
-                result.steps_executed.append(
-                    _record(
-                        "14.sanity_tests",
-                        t0,
-                        skipped=True,
-                        halt_reason="dry-run",
+            )
+        else:
+            progress.step_start(
+                14,
+                "sanity_tests",
+                detail=f"{len(spec.sanity_tests)} test(s)",
+            )
+            sanity_failed = False
+            with progress_ticker(progress):
+                for i, st in enumerate(spec.sanity_tests):
+                    stv = test_runners.run_test(
+                        runner,
+                        st,
+                        cwd=str(clone_dir),
+                        log_basename=f"step14.sanity-{i}",
                     )
-                )
-            elif skip_tests:
-                progress.step_start(14, "sanity_tests")
-                progress.step_skipped("--skip-tests")
-                result.steps_executed.append(
-                    _record(
-                        "14.sanity_tests",
-                        t0,
-                        skipped=True,
-                        halt_reason="--skip-tests",
-                    )
-                )
-            else:
-                progress.step_start(
-                    14,
-                    "sanity_tests",
-                    detail=f"{len(spec.sanity_tests)} test(s)",
-                )
-                sanity_failed = False
-                with progress_ticker(progress):
-                    for i, st in enumerate(spec.sanity_tests):
-                        suffix = (
-                            f".rerun{rerun_count}" if rerun_count else ""
+                    result.test_results["sanity"].append(stv)
+                    if not stv.passed:
+                        log_path = str(
+                            runner.log_dir
+                            / f"step14.sanity-{i}.stdout.log"
                         )
-                        stv = test_runners.run_test(
-                            runner,
-                            st,
-                            cwd=str(clone_dir),
-                            log_basename=f"step14.sanity-{i}{suffix}",
+                        progress.step_fail(
+                            f"sanity test '{st.name}' failed",
+                            log_path=log_path,
                         )
-                        result.test_results["sanity"].append(stv)
-                        if not stv.passed:
-                            log_path = str(
-                                runner.log_dir
-                                / f"step14.sanity-{i}{suffix}.stdout.log"
+                        result.steps_executed.append(
+                            _record(
+                                "14.sanity_tests",
+                                t0,
+                                halted=True,
+                                halt_reason=(
+                                    f"sanity test '{st.name}' failed"
+                                ),
                             )
-                            progress.step_fail(
-                                f"sanity test '{st.name}' failed",
-                                log_path=log_path,
-                            )
-                            result.steps_executed.append(
-                                _record(
-                                    "14.sanity_tests",
-                                    t0,
-                                    halted=True,
-                                    halt_reason=(
-                                        f"sanity test '{st.name}' failed; "
-                                        f"branch {spec.branch} retains green "
-                                        f"commit. Either git reset --hard "
-                                        f"upstream/{spec.upstream.base_branch} "
-                                        "to discard, or fix and re-run with "
-                                        "--skip-tests after addressing."
-                                    ),
-                                )
-                            )
-                            result.status = "FAILED"
-                            result.error = f"sanity test '{st.name}' failed"
-                            sanity_failed = True
-                            break
-                if sanity_failed:
-                    result.ended_at = _now_iso()
-                    return result
-                progress.step_ok(
-                    f"{len(spec.sanity_tests)} passed"
-                )
-                step_name = (
-                    f"14.sanity_tests.rerun{rerun_count}"
-                    if rerun_count
-                    else "14.sanity_tests"
-                )
-                result.steps_executed.append(_record(step_name, t0))
-
-            # --- Step 15: Evidence display + approval gate -------------------
-            t0 = time.monotonic()
-            if dry_run:
-                if not approval_recorded:
-                    progress.dry_run_step(
-                        15, "approval_gate", "evidence + approval"
-                    )
-                    result.steps_executed.append(
-                        _dry_run_step(
-                            "15.approval_gate", t0, "evidence + approval"
                         )
-                    )
-                    approval_recorded = True
-                decision = "y"
-                break
-            elif auto_approve:
-                progress.step_start(15, "approval_gate")
-                progress.step_ok("auto-approved")
-                decision = "y"
-                result.steps_executed.append(
-                    _record("15.approval_gate", t0)
-                )
-                break
-            elif approval_callback is not None:
-                # Note: the approval_callback drives its own rich-based
-                # evidence display + prompt; we do NOT call step_start
-                # here because the callback paints its own panel.
-                state = {
-                    "spec": spec,
-                    "workflow_result": result,
-                    "evidence_lines": evidence_lines,
-                    "clone_dir": clone_dir,
-                }
-                decision = approval_callback(spec, state)
-                step_name = (
-                    f"15.approval_gate.rerun{rerun_count}"
-                    if rerun_count
-                    else "15.approval_gate"
-                )
-                result.steps_executed.append(
-                    _record(
-                        step_name,
-                        t0,
-                        halt_reason=f"operator: {decision}",
-                    )
-                )
-                if decision == "r":
-                    rerun_count += 1
-                    if rerun_count > MAX_RERUNS:
-                        result.status = "ABORTED"
+                        result.status = "FAILED"
                         result.error = (
-                            f"approval-gate retry limit ({MAX_RERUNS}) "
-                            "reached"
+                            f"sanity test '{st.name}' failed"
                         )
-                        result.ended_at = _now_iso()
-                        return result
-                    # Re-run step 14 + re-prompt
-                    continue
-                break
-            else:
-                # No callback + no auto-approve → default safe = abort.
-                progress.step_start(15, "approval_gate")
-                progress.step_skipped(
-                    "no callback + no --auto-approve → default n"
-                )
-                decision = "n"
-                result.steps_executed.append(
-                    _record(
-                        "15.approval_gate",
-                        t0,
-                        halt_reason=(
-                            "no callback + no --auto-approve → default n"
-                        ),
-                    )
-                )
-                break
+                        sanity_failed = True
+                        break
+            if sanity_failed:
+                result.ended_at = _now_iso()
+                return result
+            progress.step_ok(
+                f"{len(spec.sanity_tests)} passed"
+            )
+            result.steps_executed.append(_record("14.sanity_tests", t0))
 
-        if decision == "n":
-            result.status = "ABORTED"
-            result.error = "operator aborted at approval gate"
+        # End of pass 1 — mark SHIPPED if real run, SKIPPED if dry-run.
+        result.status = "SHIPPED" if not dry_run else "SKIPPED"
+        result.ended_at = _now_iso()
+        return result
+
+    except Exception as exc:
+        result.status = "FAILED"
+        result.error = f"{type(exc).__name__}: {exc}"
+        result.ended_at = _now_iso()
+        return result
+
+
+# --- Pass 2 ------------------------------------------------------------------
+
+
+def _run_pass2(
+    spec: BugSpec,
+    outcome_data: dict[str, Any],
+    *,
+    runner: SubprocessRunner,
+    dry_run: bool = False,
+    gh_host: str = "github.com",
+    progress: Progress | None = None,
+) -> WorkflowResult:
+    """Run pass 2 (steps 15-17): push branch + open PR + record outcome.
+
+    Re-verifies `pass1.head_sha` against the live branch HEAD before
+    pushing, to detect mid-pass branch mutation by the operator.
+    """
+    if progress is None:
+        progress = Progress(total_steps=17)
+    # Pass 2 uses total_steps=17 so step numbers 15-17 read correctly.
+    progress.total_steps = 17
+
+    target = (
+        f"{spec.upstream.owner}/{spec.upstream.repo}:"
+        f"{spec.upstream.base_branch}  "
+        f"(fork: {spec.fork.owner}:{spec.branch})"
+    )
+    progress.spec_header(
+        spec.bug_id, spec.title, target, dry_run=dry_run
+    )
+    pass1 = outcome_data.get("pass1") or {}
+    verdicts = _verdicts_from_pass1(pass1)
+    progress.pass2_start_banner(verdicts)
+
+    result = WorkflowResult(
+        bug_id=spec.bug_id,
+        status="FAILED",
+        started_at=_now_iso(),
+        red_commit_sha=pass1.get("red_commit_sha"),
+        green_commit_shas=list(pass1.get("green_commit_shas") or []),
+    )
+
+    clone_dir = _resolve_clone_dir(spec, runner.log_dir)
+    recorded_head = pass1.get("head_sha")
+
+    # Defensive: re-verify HEAD before pushing.
+    if not dry_run and recorded_head:
+        try:
+            actual_head = git_ops.rev_parse_short(
+                runner,
+                str(clone_dir),
+                f"refs/heads/{spec.branch}",
+                log_basename="step15.verify-head",
+            )
+        except Exception as exc:
+            result.status = "FAILED"
+            result.error = f"pass-2 head verify failed: {exc}"
             result.ended_at = _now_iso()
             return result
-        if decision == "s":
-            result.status = "SKIPPED"
-            result.error = "operator skipped at approval gate"
-            result.ended_at = _now_iso()
-            return result
-        if decision != "y":
-            # Treat any unrecognized terminal decision as abort.
-            result.status = "ABORTED"
-            result.error = f"unrecognized approval decision: {decision}"
+        if not (
+            actual_head.startswith(recorded_head)
+            or recorded_head.startswith(actual_head)
+        ):
+            result.status = "FAILED"
+            result.error = (
+                f"branch HEAD {actual_head} no longer matches "
+                f"recorded pass-1 head_sha {recorded_head}; "
+                "refusing to push"
+            )
             result.ended_at = _now_iso()
             return result
 
-        # --- Step 16: Push branch -------------------------------------------
+    try:
+        # --- Step 15: Push branch ------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
-                16,
+                15,
                 "push_branch",
                 f"git -C {clone_dir} push -u origin {spec.branch}",
             )
             result.steps_executed.append(
                 _dry_run_step(
-                    "16.push_branch",
+                    "15.push_branch",
                     t0,
                     f"git -C {clone_dir} push -u origin {spec.branch}",
                 )
             )
         else:
-            progress.step_start(16, "push_branch")
+            progress.step_start(15, "push_branch")
             git_ops.push(
                 runner,
                 str(clone_dir),
                 "origin",
                 spec.branch,
                 set_upstream=True,
-                log_basename="step16.git-push-branch",
+                log_basename="step15.git-push-branch",
             )
             progress.step_ok(spec.branch)
-            result.steps_executed.append(_record("16.push_branch", t0))
+            result.steps_executed.append(_record("15.push_branch", t0))
 
-        # --- Step 17: Open PR -----------------------------------------------
+        # --- Step 16: Open PR ----------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
-                17,
+                16,
                 "open_pr",
                 (
                     f"gh pr create --repo {spec.upstream.owner}/"
@@ -1134,19 +1061,19 @@ def process_spec(
             )
             result.steps_executed.append(
                 _dry_run_step(
-                    "17.open_pr",
+                    "16.open_pr",
                     t0,
                     (
                         f"gh pr create --repo {spec.upstream.owner}/"
-                        f"{spec.upstream.repo} --base {spec.upstream.base_branch} "
+                        f"{spec.upstream.repo} --base "
+                        f"{spec.upstream.base_branch} "
                         f"--head {spec.fork.owner}:{spec.branch} "
-                        f"--title '{spec.pr.title}' --body-file "
-                        f"{spec.artifacts.pr_body}"
+                        f"--title '{spec.pr.title}'"
                     ),
                 )
             )
         else:
-            progress.step_start(17, "open_pr")
+            progress.step_start(16, "open_pr")
             pr_info = gh_ops.pr_create(
                 runner,
                 spec.upstream.owner,
@@ -1159,7 +1086,7 @@ def process_spec(
                 draft=spec.pr.draft,
                 labels=spec.pr.labels,
                 host=gh_host,
-                log_basename="step17.gh-pr-create",
+                log_basename="step16.gh-pr-create",
             )
             result.pr = {
                 "url": pr_info["url"],
@@ -1168,7 +1095,27 @@ def process_spec(
                 "created_at": _now_iso(),
             }
             progress.step_ok(pr_info["url"])
-            result.steps_executed.append(_record("17.open_pr", t0))
+            result.steps_executed.append(_record("16.open_pr", t0))
+
+        # --- Step 17: Record outcome ---------------------------------------
+        # The actual write happens in the CLI after this returns; the step
+        # marker prints here so the operator sees the 17/17.
+        t0 = time.monotonic()
+        if dry_run:
+            progress.dry_run_step(
+                17, "record_outcome", "update outcome.yaml.pass2"
+            )
+            result.steps_executed.append(
+                _dry_run_step(
+                    "17.record_outcome",
+                    t0,
+                    "update outcome.yaml.pass2",
+                )
+            )
+        else:
+            progress.step_start(17, "record_outcome")
+            progress.step_ok()
+            result.steps_executed.append(_record("17.record_outcome", t0))
 
         result.status = "SHIPPED" if not dry_run else "SKIPPED"
         result.ended_at = _now_iso()
@@ -1179,3 +1126,254 @@ def process_spec(
         result.error = f"{type(exc).__name__}: {exc}"
         result.ended_at = _now_iso()
         return result
+
+
+# --- Force reset + abort -----------------------------------------------------
+
+
+def _force_reset(
+    spec: BugSpec,
+    *,
+    runner: SubprocessRunner,
+    log_dir: pathlib.Path,
+    clone_dir: pathlib.Path,
+) -> None:
+    """Delete the local branch (if present) and wipe the logs dir.
+
+    Called when the operator passes `--force` to escape from a halted /
+    mismatched / completed state. Best-effort: missing branch / missing
+    log dir are not errors.
+    """
+    if clone_dir.exists():
+        try:
+            if git_ops.branch_exists(
+                runner,
+                str(clone_dir),
+                spec.branch,
+                log_basename="force.branch-exists",
+            ):
+                # Try checking out base branch first so we don't fail
+                # deleting the currently-checked-out branch.
+                try:
+                    git_ops.checkout(
+                        runner,
+                        str(clone_dir),
+                        spec.upstream.base_branch,
+                        log_basename="force.checkout-base",
+                    )
+                except Exception:
+                    pass
+                git_ops.branch_delete(
+                    runner,
+                    str(clone_dir),
+                    spec.branch,
+                    log_basename="force.branch-delete",
+                )
+        except Exception:
+            pass
+    if log_dir.exists():
+        try:
+            shutil.rmtree(log_dir)
+        except OSError:
+            pass
+
+
+def abort_spec(
+    spec: BugSpec,
+    *,
+    spec_path: pathlib.Path,
+    runner: SubprocessRunner,
+    log_dir: pathlib.Path,
+    progress: Progress | None = None,
+) -> WorkflowResult:
+    """Delete the local branch, mark outcome ABORTED, preserve logs.
+
+    Per the instruction's "Target UX — abort" section, logs are preserved
+    for post-mortem inspection. Returns a WorkflowResult so the CLI can
+    integrate with the existing exit-code wiring.
+    """
+    if progress is None:
+        progress = Progress(total_steps=14)
+    target = (
+        f"{spec.upstream.owner}/{spec.upstream.repo}:"
+        f"{spec.upstream.base_branch}  "
+        f"(fork: {spec.fork.owner}:{spec.branch})"
+    )
+    progress.spec_header(spec.bug_id, spec.title, target)
+
+    result = WorkflowResult(
+        bug_id=spec.bug_id,
+        status="ABORTED",
+        started_at=_now_iso(),
+    )
+    clone_dir = _resolve_clone_dir(spec, runner.log_dir)
+    branch_deleted = False
+    if clone_dir.exists():
+        try:
+            if git_ops.branch_exists(
+                runner,
+                str(clone_dir),
+                spec.branch,
+                log_basename="abort.branch-exists",
+            ):
+                try:
+                    git_ops.checkout(
+                        runner,
+                        str(clone_dir),
+                        spec.upstream.base_branch,
+                        log_basename="abort.checkout-base",
+                    )
+                except Exception:
+                    pass
+                git_ops.branch_delete(
+                    runner,
+                    str(clone_dir),
+                    spec.branch,
+                    log_basename="abort.branch-delete",
+                )
+                branch_deleted = True
+        except Exception as exc:
+            result.error = f"branch delete failed: {exc}"
+
+    # Mark outcome ABORTED (creating a stub if pass 1 never ran).
+    try:
+        outcome_mod.mark_aborted(
+            spec_path, bug_id=spec.bug_id, ended_at=_now_iso()
+        )
+    except Exception as exc:
+        result.error = f"mark-aborted failed: {exc}"
+
+    progress.abort_banner(
+        spec.branch if branch_deleted else None,
+        log_dir,
+        spec_path,
+    )
+    result.ended_at = _now_iso()
+    return result
+
+
+# --- v0.2.0 verdicts helper --------------------------------------------------
+
+
+def _verdicts_from_pass1(pass1: dict[str, Any]) -> dict[str, str]:
+    """Distill `pass1` test verdicts into {"red": "ok"|"fail", ...}."""
+    verdicts: dict[str, str] = {}
+    red = pass1.get("red_test") or {}
+    if red:
+        verdicts["red"] = (
+            "ok" if red.get("verdict") == "VERIFIED_RED" else "fail"
+        )
+    green = pass1.get("green_test") or {}
+    if green:
+        verdicts["green"] = (
+            "ok" if green.get("verdict") == "VERIFIED_GREEN" else "fail"
+        )
+    sanity = pass1.get("sanity_tests") or []
+    if sanity:
+        all_pass = all(s.get("verdict") == "PASS" for s in sanity)
+        verdicts["sanity"] = "ok" if all_pass else "fail"
+    return verdicts
+
+
+def verdicts_from_workflow(result: WorkflowResult) -> dict[str, str]:
+    """Distill workflow test_results into {"red": "ok"|"fail", ...}.
+
+    Used by the CLI to render the pass-1 banner from in-memory state
+    (before outcome.yaml has been written).
+    """
+    verdicts: dict[str, str] = {}
+    tests = result.test_results or {}
+    if "red" in tests:
+        verdicts["red"] = "ok" if tests["red"].passed else "fail"
+    if "green" in tests:
+        verdicts["green"] = "ok" if tests["green"].passed else "fail"
+    sanity = tests.get("sanity") or []
+    if sanity:
+        verdicts["sanity"] = (
+            "ok" if all(s.passed for s in sanity) else "fail"
+        )
+    return verdicts
+
+
+# --- State-dispatch entry point ----------------------------------------------
+
+
+def process_spec(
+    spec: BugSpec,
+    *,
+    runner: SubprocessRunner,
+    spec_path: pathlib.Path,
+    dry_run: bool = False,
+    force: bool = False,
+    no_fork: bool = False,
+    gh_host: str = "github.com",
+    progress: Progress | None = None,
+) -> tuple[StateLiteral, WorkflowResult, dict[str, Any] | None]:
+    """Dispatch on state and run pass 1 or pass 2 accordingly.
+
+    Returns `(state, workflow_result, outcome_data_after)`. The CLI uses
+    `state` to choose between writing pass-1 outcome (state was FRESH or
+    ABORTED), updating pass-2 outcome (state was PASS1_COMPLETE), or
+    printing a refusal (state was PASS1_HALTED / BRANCH_MISMATCH).
+    """
+    clone_dir = _resolve_clone_dir(spec, runner.log_dir)
+
+    # If --force, wipe and treat as FRESH regardless of current state.
+    if force:
+        log_dir = _spec_log_dir(spec, spec_path)
+        _force_reset(
+            spec,
+            runner=runner,
+            log_dir=log_dir,
+            clone_dir=clone_dir,
+        )
+        result = _run_pass1(
+            spec,
+            runner=runner,
+            dry_run=dry_run,
+            no_fork=no_fork,
+            gh_host=gh_host,
+            progress=progress,
+        )
+        return ("FRESH", result, None)
+
+    state, outcome_data = detect_state(
+        spec,
+        spec_path=spec_path,
+        runner=runner,
+        clone_dir=clone_dir,
+    )
+
+    if state in ("FRESH", "ABORTED"):
+        result = _run_pass1(
+            spec,
+            runner=runner,
+            dry_run=dry_run,
+            no_fork=no_fork,
+            gh_host=gh_host,
+            progress=progress,
+        )
+        return (state, result, outcome_data)
+
+    if state == "PASS1_COMPLETE":
+        assert outcome_data is not None
+        result = _run_pass2(
+            spec,
+            outcome_data,
+            runner=runner,
+            dry_run=dry_run,
+            gh_host=gh_host,
+            progress=progress,
+        )
+        return (state, result, outcome_data)
+
+    # PASS1_HALTED or BRANCH_MISMATCH — return a SKIPPED result; the CLI
+    # prints the refusal block.
+    result = WorkflowResult(
+        bug_id=spec.bug_id,
+        status="SKIPPED",
+        started_at=_now_iso(),
+        ended_at=_now_iso(),
+        error=f"refused: state={state}",
+    )
+    return (state, result, outcome_data)

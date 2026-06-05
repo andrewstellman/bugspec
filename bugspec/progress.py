@@ -22,6 +22,7 @@ about pass/fail use `--quiet`.
 from __future__ import annotations
 
 import contextlib
+import pathlib
 import threading
 import time
 from typing import Iterator
@@ -61,7 +62,7 @@ class Progress:
         console: Console | None = None,
         *,
         quiet: bool = False,
-        total_steps: int = 17,
+        total_steps: int = 14,
     ) -> None:
         self.console = console or Console()
         self.quiet = quiet
@@ -230,6 +231,189 @@ class Progress:
             f"{shipped} SHIPPED, {failed} FAILED, "
             f"{skipped} SKIPPED, {aborted} ABORTED.",
             highlight=False,
+        )
+
+    # --- Two-pass banners (v0.2.0) ------------------------------------------
+
+    def pass1_complete_banner(
+        self,
+        verdicts: dict[str, str] | None,
+        spec_path: pathlib.Path | str,
+    ) -> None:
+        """Print the end-of-pass-1 banner used by the workflow.
+
+        `verdicts` is `{"red": "ok"|"fail", "green": ..., "sanity": ...}`;
+        any None values are skipped. The footer prints the exact
+        re-run command so the operator can copy-paste it.
+        """
+        if self.quiet:
+            return
+        self.console.print()
+        bar = "=" * 60
+        self.console.print(bar, highlight=False)
+        if verdicts:
+            parts = []
+            for k, v in verdicts.items():
+                glyph = "OK" if v == "ok" else "FAIL"
+                parts.append(f"{k} {glyph}")
+            summary = ", ".join(parts)
+            self.console.print(
+                f"Pass 1 complete. Verdict: {summary}.", highlight=False
+            )
+        else:
+            self.console.print("Pass 1 complete.", highlight=False)
+        self.console.print(bar, highlight=False)
+
+    def pass1_footer(
+        self,
+        branch: str,
+        commit_count_red: int,
+        commit_count_green: int,
+        spec_path: pathlib.Path | str,
+    ) -> None:
+        """Print the "To push: ..." / "To abort: ..." footer."""
+        if self.quiet:
+            return
+        self.console.print()
+        self.console.print(
+            f"Branch: {branch}  (local only — not pushed)", highlight=False
+        )
+        self.console.print(
+            f"Commits: {commit_count_red + commit_count_green} "
+            f"({commit_count_red} red + {commit_count_green} green)",
+            highlight=False,
+        )
+        self.console.print()
+        self.console.print(
+            "To push the branch and open the PR, run:", highlight=False
+        )
+        self.console.print(
+            f"   bugspec process {spec_path}", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            "To abort and clean up the local branch, run:", highlight=False
+        )
+        self.console.print(
+            f"   bugspec abort {spec_path}", highlight=False
+        )
+
+    def pass2_start_banner(self, verdicts: dict[str, str] | None) -> None:
+        """Print the start-of-pass-2 banner ("Detected: pass 1 complete...")."""
+        if self.quiet:
+            return
+        if verdicts:
+            parts = []
+            for k, v in verdicts.items():
+                glyph = "OK" if v == "ok" else "FAIL"
+                parts.append(f"{k} {glyph}")
+            summary = ", ".join(parts)
+            self.console.print(
+                f"Detected: pass 1 complete (verdict {summary}).",
+                highlight=False,
+            )
+        else:
+            self.console.print(
+                "Detected: pass 1 complete.", highlight=False
+            )
+        self.console.print(
+            "Proceeding with push + PR creation.", highlight=False
+        )
+        self.console.print()
+
+    def halt_explanation(
+        self,
+        halt_step: str | None,
+        halt_reason: str | None,
+        log_path: str | None,
+        spec_path: pathlib.Path | str,
+    ) -> None:
+        """Print the halt-state explanation + options block."""
+        if self.quiet and halt_step is None:
+            return
+        self.console.print()
+        if halt_step:
+            self.console.print(
+                f"Detected: previous pass 1 halted at {halt_step}.",
+                highlight=False,
+            )
+        if halt_reason:
+            self.console.print(f"   {halt_reason}", highlight=False)
+        if log_path:
+            self.console.print(f"   See: {log_path}", highlight=False)
+        self.console.print()
+        self.console.print(
+            "Cannot proceed to pass 2 — no green-verified state to push.",
+            highlight=False,
+        )
+        self.console.print()
+        self.console.print("Options:", highlight=False)
+        self.console.print(
+            f"   bugspec abort {spec_path}     # clean up and start over",
+            highlight=False,
+        )
+        self.console.print(
+            f"   bugspec process {spec_path} --force"
+            "   # retry pass 1 (wipes branch + logs)",
+            highlight=False,
+        )
+
+    def branch_mismatch_explanation(
+        self,
+        branch: str,
+        actual_sha: str | None,
+        expected_sha: str | None,
+        spec_path: pathlib.Path | str,
+    ) -> None:
+        """Print the BRANCH_MISMATCH refusal block."""
+        if self.quiet:
+            return
+        self.console.print()
+        self.console.print(
+            f"Detected: branch {branch} exists at SHA {actual_sha or '?'},"
+            f"\n   but the recorded head_sha is {expected_sha or '?'}.",
+            highlight=False,
+        )
+        self.console.print()
+        self.console.print(
+            "Cannot proceed safely.", highlight=False
+        )
+        self.console.print()
+        self.console.print("Options:", highlight=False)
+        self.console.print(
+            f"   bugspec abort {spec_path}     # delete the branch",
+            highlight=False,
+        )
+        self.console.print(
+            f"   bugspec process {spec_path} --force"
+            "   # overwrite the branch with a fresh pass 1",
+            highlight=False,
+        )
+
+    def abort_banner(
+        self,
+        branch: str | None,
+        log_dir: pathlib.Path | str,
+        spec_path: pathlib.Path | str,
+    ) -> None:
+        """Print the post-abort summary block."""
+        if self.quiet:
+            return
+        self.console.print()
+        if branch:
+            self.console.print(
+                f"Deleting local branch {branch} ... OK", highlight=False
+            )
+        self.console.print(
+            "Marking outcome as ABORTED ... OK", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            f"Logs preserved at {log_dir} (for post-mortem inspection).",
+            highlight=False,
+        )
+        self.console.print(
+            f"To re-attempt, run: bugspec process {spec_path}", highlight=False
         )
 
     # --- Dry-run support -----------------------------------------------------

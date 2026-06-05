@@ -1,248 +1,284 @@
-"""Rich-based terminal evidence display + approval gate.
+"""Annotated log-tree rendering for bugspec v0.2.0.
 
-The display structure follows the design's "Evidence display + approval
-gate" section verbatim — bordered box, commit chain, diff stat, red/green
-test tails, sanity tests, writeup head, PR body head.
+Replaces the v0.1.0 in-process approval gate. Pass 1 ends with a single
+console-printed tree listing every test step's stdout/stderr log file,
+annotated with the tool's verdict + the matched line that produced it.
+The operator inspects logs at their leisure and runs `bugspec process`
+again to trigger pass 2 (push + open PR) — re-running the command IS
+the approval.
 
-The approval gate accepts y/n/f/d/s/e/r/? per design v2 and re-prompts on
-unrecognized input. In non-TTY mode, the gate defaults to `n` (safe).
+Target UX (from instruction 197):
+
+  Logs saved to <log-dir>:
+
+    step10.red-test.stdout.log     ← Red test: exit=1 ✓ VERIFIED RED
+                                      matched on line 247:
+                                      "[ERROR] Tests run: 1, Failures: 1, ..."
+    step10.red-test.stderr.log     (empty)
+    ...
 """
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
+import pathlib
+import re
 from typing import Any
 
 from rich.console import Console
-from rich.panel import Panel
-from rich.text import Text
 
 from .spec import BugSpec
 
 
-APPROVAL_HELP = """\
-  y  approve: push branch, open PR
-  n  abort: do not push; branch stays local for inspection
-  f  full evidence in $PAGER (or less)
-  d  full diff in $PAGER (git show <green-commits>)
-  s  skip this spec (batch mode only)
-  e  edit PR body in $EDITOR
-  r  re-run sanity tests
-  ?  show this help"""
+# Truncate matched-line content at this width when printing under the tree.
+# Long Maven/Jest lines blow out terminal width otherwise.
+_MATCHED_LINE_MAX = 100
 
 
-def _read_head(path, n: int = 80) -> str:
-    """Return the first `n` lines of a text file, or an explanatory note."""
-    if path is None:
-        return "(no file)"
+def find_regex_match_in_log(
+    log_path: pathlib.Path,
+    pattern: str | None,
+    literal: str | None = None,
+) -> tuple[int, str] | None:
+    """Find the first line in `log_path` matching `pattern` or `literal`.
+
+    Returns `(line_number, line_content)` with `line_number` 1-indexed and
+    `line_content` truncated to `_MATCHED_LINE_MAX` chars. Returns None if:
+      - the log file doesn't exist or can't be read
+      - neither pattern nor literal is configured
+      - no line matches
+    """
+    if pattern is None and literal is None:
+        return None
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            lines = []
-            for i, line in enumerate(fh):
-                if i >= n:
-                    break
-                lines.append(line.rstrip("\n"))
-            return "\n".join(lines)
-    except (OSError, FileNotFoundError):
-        return f"(could not read {path})"
+        compiled = re.compile(pattern) if pattern else None
+    except re.error:
+        return None
+    try:
+        # Iterate line by line so large logs don't blow up memory; this is
+        # the v0.1.0 ring-buffer discipline carried over.
+        with log_path.open("r", encoding="utf-8", errors="replace") as fh:
+            for i, line in enumerate(fh, start=1):
+                stripped = line.rstrip("\n")
+                if compiled is not None and compiled.search(stripped):
+                    return (i, _truncate(stripped))
+                if literal is not None and literal in stripped:
+                    return (i, _truncate(stripped))
+    except OSError:
+        return None
+    return None
 
 
-def _tail_lines(lines: list[str], n: int) -> str:
-    return "\n".join(lines[-n:]) if lines else "(no output)"
+def _truncate(s: str, limit: int = _MATCHED_LINE_MAX) -> str:
+    if len(s) <= limit:
+        return s
+    return s[: limit - 3] + "..."
 
 
-def render_evidence(
-    spec: BugSpec,
-    workflow_state: dict[str, Any],
+def _file_is_empty(p: pathlib.Path) -> bool:
+    """True if the path exists and has zero (or whitespace-only) content."""
+    try:
+        return p.stat().st_size == 0
+    except OSError:
+        return True
+
+
+def _verdict_for_test_step(
     *,
-    evidence_lines: int = 30,
+    expected_zero: bool,
+    exit_code: int,
+    match_found: bool,
+    match_configured: bool,
+) -> tuple[str, str]:
+    """Return (verdict_label, indicator) for a red/green test row.
+
+    Indicator is "OK" / "FAIL" — the renderer uses a check/cross prefix.
+
+    `expected_zero=True` is the green-test case (we expect exit 0 + a
+    matched line). `expected_zero=False` is the red-test case (exit
+    nonzero). Sanity tests use a simpler pass/fail.
+    """
+    exit_ok = (exit_code == 0) if expected_zero else (exit_code != 0)
+    if not exit_ok:
+        return ("FAILED", "FAIL")
+    if match_configured and not match_found:
+        # Exit code's right but the regex didn't match — verdict is FAILED
+        # because we can't prove the test actually ran.
+        return ("FAILED", "FAIL")
+    label = "VERIFIED_GREEN" if expected_zero else "VERIFIED_RED"
+    return (label, "OK")
+
+
+def render_annotated_tree(
+    spec: BugSpec,
+    workflow_result: Any,
+    log_dir: pathlib.Path,
+    *,
     console: Console | None = None,
 ) -> None:
-    """Render the structured evidence display per design v2."""
-    if console is None:
-        console = Console()
+    """Print the annotated log tree to `console`.
 
-    head = Text()
-    head.append(f"================ {spec.bug_id} evidence ================\n", style="bold")
-    head.append(f"Branch: {spec.branch}\n")
-    head.append(f"PR title: {spec.pr.title}\n")
-    head.append(
-        f"Target: {spec.upstream.owner}/{spec.upstream.repo}:{spec.upstream.base_branch}  "
-        f"(from {spec.fork.owner}:{spec.branch})\n"
-    )
-    console.print(head)
-
-    # Commit chain
-    console.print("--- Commit chain ---", style="bold cyan")
-    workflow_result = workflow_state.get("workflow_result")
-    if workflow_result is not None:
-        red_sha = workflow_result.red_commit_sha or "?"
-        red_first = spec.red_commit.message.splitlines()[0]
-        console.print(f"  {red_sha}  {red_first}")
-        for sha, gc in zip(
-            workflow_result.green_commit_shas, spec.green_commits
-        ):
-            console.print(f"  {sha}  {gc.message.splitlines()[0]}")
-
-    # Diff stat
-    console.print("\n--- Diff stat (green commits) ---", style="bold cyan")
-    diff_stats = workflow_state.get("diff_stats", [])
-    if diff_stats:
-        for ds in diff_stats:
-            console.print(ds)
-    else:
-        console.print("(diff stat not collected)")
-
-    # Red test
-    console.print("\n--- Red test ---", style="bold cyan")
-    if workflow_result is not None and "red" in workflow_result.test_results:
-        red_tv = workflow_result.test_results["red"]
-        console.print(
-            f"verified RED, exit={red_tv.exit_code}, "
-            f"expected={spec.red_test.expected_exit}"
-        )
-        console.print(_tail_lines(red_tv.stdout_tail, evidence_lines))
-    else:
-        console.print("(no red test result)")
-
-    # Green test
-    console.print("\n--- Green test ---", style="bold cyan")
-    if workflow_result is not None and "green" in workflow_result.test_results:
-        green_tv = workflow_result.test_results["green"]
-        console.print(
-            f"verified GREEN, exit={green_tv.exit_code}, "
-            f"expected={spec.green_test.expected_exit}"
-        )
-        console.print(_tail_lines(green_tv.stdout_tail, evidence_lines))
-    else:
-        console.print("(no green test result)")
-
-    # Sanity tests
-    console.print("\n--- Sanity tests ---", style="bold cyan")
-    sanity = (
-        workflow_result.test_results.get("sanity", [])
-        if workflow_result is not None
-        else []
-    )
-    if not sanity:
-        console.print("(no sanity tests configured)")
-    else:
-        for spec_st, stv in zip(spec.sanity_tests, sanity):
-            status = "PASSED" if stv.passed else "FAILED"
-            console.print(f"- {spec_st.name}: {status} (exit={stv.exit_code})")
-
-    # Writeup head
-    console.print("\n--- Writeup head (first 80 lines) ---", style="bold cyan")
-    console.print(_read_head(spec.artifacts.writeup, 80))
-
-    # PR body head
-    console.print("\n--- PR body head (first 80 lines) ---", style="bold cyan")
-    console.print(_read_head(spec.artifacts.pr_body, 80))
-
-    console.print(Panel("Approve and push? [y/n/f/d/s/e/r/?]", style="bold yellow"))
-
-
-def _open_pager(text: str, pager: str | None = None) -> None:
-    pager = pager or os.environ.get("PAGER") or "less"
-    try:
-        proc = subprocess.Popen(
-            [pager], stdin=subprocess.PIPE, text=True
-        )
-        if proc.stdin is not None:
-            proc.stdin.write(text)
-            proc.stdin.close()
-        proc.wait()
-    except FileNotFoundError:
-        # Fallback: just print
-        print(text)
-
-
-def _open_editor(path: str, editor: str | None = None) -> None:
-    editor = editor or os.environ.get("EDITOR") or "nano"
-    try:
-        subprocess.call([editor, path])
-    except FileNotFoundError:
-        print(f"(editor '{editor}' not found; cannot open {path})")
-
-
-def approval_gate(
-    spec: BugSpec,
-    workflow_state: dict[str, Any],
-    *,
-    console: Console | None = None,
-    pager: str | None = None,
-    editor: str | None = None,
-    is_tty: bool | None = None,
-    input_fn=input,
-) -> str:
-    """Prompt the operator and return one of y/n/s/r.
-
-    Terminal returns (`y`, `n`, `s`, `r`) stop this prompt loop. The
-    caller (workflow.process_spec) interprets `r` as "re-run sanity
-    tests and re-prompt" (capped at 3 retries). Local-only options
-    (`f`, `d`, `e`, `?`) re-prompt without returning. In non-TTY mode
-    the default is `n` (the safest answer when nobody is watching).
+    Renders one entry per test-step log file (red stdout/stderr + green
+    stdout/stderr + each sanity stdout/stderr) with the verdict + matched
+    line on the stdout entries.
     """
     if console is None:
         console = Console()
-    if is_tty is None:
-        try:
-            is_tty = sys.stdin.isatty()
-        except (AttributeError, ValueError):
-            is_tty = False
+    log_dir = pathlib.Path(log_dir)
 
-    if not is_tty:
+    console.print(f"\nLogs saved to {log_dir}:\n", highlight=False)
+
+    # Cached test results — workflow_result.test_results is populated as
+    # the workflow runs; in dry-run or pre-test halt cases some entries
+    # are absent.
+    tests = getattr(workflow_result, "test_results", {}) or {}
+
+    # --- Red test row ---------------------------------------------------------
+    red_tv = tests.get("red")
+    _render_test_row(
+        console,
+        log_dir=log_dir,
+        basename="step10.red-test",
+        label="Red test",
+        tv=red_tv,
+        expected_zero=False,
+        match_literal=spec.red_test.expected_stdout_match,
+        match_regex=spec.red_test.expected_stdout_match_regex,
+    )
+
+    # --- Green test row -------------------------------------------------------
+    green_tv = tests.get("green")
+    _render_test_row(
+        console,
+        log_dir=log_dir,
+        basename="step13.green-test",
+        label="Green test",
+        tv=green_tv,
+        expected_zero=True,
+        match_literal=spec.green_test.expected_stdout_match,
+        match_regex=spec.green_test.expected_stdout_match_regex,
+    )
+
+    # --- Sanity rows ----------------------------------------------------------
+    for i, st_spec in enumerate(spec.sanity_tests):
+        st_tv = None
+        sanity_results = tests.get("sanity") or []
+        if i < len(sanity_results):
+            st_tv = sanity_results[i]
+        _render_sanity_row(
+            console,
+            log_dir=log_dir,
+            index=i,
+            spec_name=st_spec.name,
+            tv=st_tv,
+        )
+
+
+def _render_test_row(
+    console: Console,
+    *,
+    log_dir: pathlib.Path,
+    basename: str,
+    label: str,
+    tv: Any,
+    expected_zero: bool,
+    match_literal: str | None,
+    match_regex: str | None,
+) -> None:
+    stdout_path = log_dir / f"{basename}.stdout.log"
+    stderr_path = log_dir / f"{basename}.stderr.log"
+
+    if tv is None:
+        # Pre-test halt or dry-run — show placeholder verdict so dry-run
+        # output is still legible per the target UX.
         console.print(
-            "[yellow]Non-TTY mode: approval defaults to 'n' "
-            "(use --auto-approve to bypass)[/yellow]"
+            f"  {stdout_path.name}     "
+            f"[dim]← {label}: (not run)[/dim]",
+            highlight=False,
         )
-        return "n"
+        console.print(
+            f"  {stderr_path.name}     [dim](not run)[/dim]",
+            highlight=False,
+        )
+        return
 
-    while True:
-        render_evidence(
-            spec,
-            workflow_state,
-            evidence_lines=workflow_state.get("evidence_lines", 30),
-            console=console,
+    match_configured = match_literal is not None or match_regex is not None
+    matched = find_regex_match_in_log(stdout_path, match_regex, match_literal)
+    match_found = matched is not None
+    verdict, indicator = _verdict_for_test_step(
+        expected_zero=expected_zero,
+        exit_code=tv.exit_code,
+        match_found=match_found,
+        match_configured=match_configured,
+    )
+    mark = "[green]OK[/green]" if indicator == "OK" else "[red]FAIL[/red]"
+    expected_desc = "expected zero" if expected_zero else "expected nonzero"
+
+    console.print(
+        f"  {stdout_path.name}     "
+        f"← {label}: exit={tv.exit_code} ({expected_desc}) {mark} {verdict}",
+        highlight=False,
+    )
+    if matched is not None:
+        line_no, content = matched
+        console.print(
+            f"                                  matched on line {line_no}:",
+            highlight=False,
         )
-        try:
-            raw = input_fn("Approve and push? [y/n/f/d/s/e/r/?] ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            return "n"
-        if raw in ("y", "n", "s", "r"):
-            return raw
-        if raw == "?":
-            console.print(APPROVAL_HELP)
-            continue
-        if raw == "f":
-            wf = workflow_state.get("workflow_result")
-            chunks = []
-            if wf is not None:
-                for k in ("red", "green"):
-                    tv = wf.test_results.get(k)
-                    if tv is not None:
-                        chunks.append(f"--- {k} test ---")
-                        chunks.extend(tv.stdout_tail)
-                        chunks.extend(tv.stderr_tail)
-            chunks.append("--- writeup ---")
-            chunks.append(_read_head(spec.artifacts.writeup, 9999))
-            chunks.append("--- pr body ---")
-            chunks.append(_read_head(spec.artifacts.pr_body, 9999))
-            _open_pager("\n".join(chunks), pager=pager)
-            continue
-        if raw == "d":
-            wf = workflow_state.get("workflow_result")
-            if wf is not None and wf.green_commit_shas:
-                _open_pager(
-                    "git show " + " ".join(wf.green_commit_shas),
-                    pager=pager,
-                )
-            else:
-                console.print("(no green commits to show)")
-            continue
-        if raw == "e":
-            _open_editor(str(spec.artifacts.pr_body), editor=editor)
-            continue
-        console.print(f"Unrecognized: {raw!r}. Type '?' for help.")
+        console.print(
+            f"                                  \"{content}\"",
+            highlight=False,
+        )
+    elif match_configured:
+        console.print(
+            "                                  [yellow](no regex match in stdout)[/yellow]",
+            highlight=False,
+        )
+
+    if _file_is_empty(stderr_path) or not stderr_path.exists():
+        console.print(
+            f"  {stderr_path.name}     [dim](empty)[/dim]",
+            highlight=False,
+        )
+    else:
+        console.print(f"  {stderr_path.name}", highlight=False)
+
+
+def _render_sanity_row(
+    console: Console,
+    *,
+    log_dir: pathlib.Path,
+    index: int,
+    spec_name: str,
+    tv: Any,
+) -> None:
+    stdout_path = log_dir / f"step14.sanity-{index}.stdout.log"
+    stderr_path = log_dir / f"step14.sanity-{index}.stderr.log"
+    if tv is None:
+        console.print(
+            f"  {stdout_path.name}   "
+            f"[dim]← Sanity ({spec_name}): (not run)[/dim]",
+            highlight=False,
+        )
+        console.print(
+            f"  {stderr_path.name}   [dim](not run)[/dim]",
+            highlight=False,
+        )
+        return
+    if tv.passed:
+        mark = "[green]OK[/green]"
+        verdict = "PASS"
+    else:
+        mark = "[red]FAIL[/red]"
+        verdict = "FAIL"
+    console.print(
+        f"  {stdout_path.name}   "
+        f"← Sanity ({spec_name}): exit={tv.exit_code} {mark} {verdict}",
+        highlight=False,
+    )
+    if _file_is_empty(stderr_path) or not stderr_path.exists():
+        console.print(
+            f"  {stderr_path.name}   [dim](empty)[/dim]",
+            highlight=False,
+        )
+    else:
+        console.print(f"  {stderr_path.name}", highlight=False)

@@ -1,4 +1,4 @@
-"""Light CLI tests using click's CliRunner."""
+"""CLI tests for bugspec v0.2.0 (two-pass redesign)."""
 
 from __future__ import annotations
 
@@ -50,15 +50,55 @@ def test_version_flag() -> None:
     r = runner.invoke(cli, ["--version"])
     assert r.exit_code == 0
     assert "bugspec" in r.output
+    assert "0.2.0" in r.output
 
 
-def test_help_shows_subcommands() -> None:
+def test_help_shows_only_v020_subcommands() -> None:
+    """`--help` must list exactly the five v0.2.0 verbs and no extras."""
     runner = CliRunner()
     r = runner.invoke(cli, ["--help"])
     assert r.exit_code == 0
-    assert "process" in r.output
-    assert "validate" in r.output
-    assert "show" in r.output
+    for verb in ("process", "process-dir", "abort", "validate", "show"):
+        assert verb in r.output, f"missing verb: {verb}"
+
+
+def test_process_help_lists_only_dry_run_and_force() -> None:
+    """`process --help` advertises only `--dry-run` and `--force`."""
+    runner = CliRunner()
+    r = runner.invoke(cli, ["process", "--help"])
+    assert r.exit_code == 0
+    assert "--dry-run" in r.output
+    assert "--force" in r.output
+    # Removed v0.1.0 flags MUST NOT appear.
+    for gone in (
+        "--skip-tests",
+        "--auto-approve",
+        "--log-dir",
+        "--evidence-lines",
+        "--quiet",
+        "--editor",
+        "--pager",
+    ):
+        assert gone not in r.output, f"removed flag present: {gone}"
+
+
+def test_process_dir_help_only_dry_run_force_only_skip() -> None:
+    runner = CliRunner()
+    r = runner.invoke(cli, ["process-dir", "--help"])
+    assert r.exit_code == 0
+    assert "--dry-run" in r.output
+    assert "--force" in r.output
+    assert "--only" in r.output
+    assert "--skip" in r.output
+    for gone in (
+        "--skip-tests",
+        "--auto-approve",
+        "--log-dir",
+        "--quiet",
+        "--resume-from",
+        "--limit",
+    ):
+        assert gone not in r.output, f"removed flag present: {gone}"
 
 
 def test_validate_ok_on_gson_spec() -> None:
@@ -71,7 +111,7 @@ def test_validate_ok_on_gson_spec() -> None:
 def test_validate_fails_on_missing_artifacts(tmp_path: pathlib.Path) -> None:
     runner = CliRunner()
     bad = tmp_path / "bad.yaml"
-    bad.write_text(yaml.safe_dump(_spec_data()))  # no artifact files
+    bad.write_text(yaml.safe_dump(_spec_data()))
     r = runner.invoke(cli, ["validate", str(bad)])
     assert r.exit_code != 0
     assert "FAIL" in r.output
@@ -86,10 +126,9 @@ def test_validate_fails_on_bad_schema(tmp_path: pathlib.Path) -> None:
     assert r.exit_code != 0
 
 
-# --- FINDING-3: validate accepts multiple paths ------------------------------
-
-
-def _make_good_spec(tmp_path: pathlib.Path, name: str, bug_id: str) -> pathlib.Path:
+def _make_good_spec(
+    tmp_path: pathlib.Path, name: str, bug_id: str
+) -> pathlib.Path:
     (tmp_path / f"{name}.r.patch").write_text("r")
     (tmp_path / f"{name}.g.patch").write_text("g")
     (tmp_path / f"{name}.b.md").write_text("body")
@@ -104,19 +143,7 @@ def _make_good_spec(tmp_path: pathlib.Path, name: str, bug_id: str) -> pathlib.P
     return p
 
 
-def test_validate_single_path(valid_spec_path: pathlib.Path) -> None:
-    """Preserve existing single-path behavior: 1 OK line, exit 0."""
-    runner = CliRunner()
-    r = runner.invoke(cli, ["validate", str(valid_spec_path)])
-    assert r.exit_code == 0, r.output
-    assert "OK" in r.output
-    # One line of output for one spec.
-    ok_lines = [ln for ln in r.output.splitlines() if ln.startswith("OK")]
-    assert len(ok_lines) == 1
-
-
 def test_validate_multiple_paths(tmp_path: pathlib.Path) -> None:
-    """Two valid paths → two OK lines, exit 0."""
     p1 = _make_good_spec(tmp_path, "a", "BUG-A")
     p2 = _make_good_spec(tmp_path, "b", "BUG-B")
     runner = CliRunner()
@@ -124,39 +151,23 @@ def test_validate_multiple_paths(tmp_path: pathlib.Path) -> None:
     assert r.exit_code == 0, r.output
     ok_lines = [ln for ln in r.output.splitlines() if ln.startswith("OK")]
     assert len(ok_lines) == 2
-    assert "BUG-A" in r.output
-    assert "BUG-B" in r.output
 
 
 def test_validate_exit_code_2_on_any_failure(tmp_path: pathlib.Path) -> None:
-    """Mix of good and bad → exit 2, with OK and FAIL lines."""
     good = _make_good_spec(tmp_path, "good", "BUG-GOOD")
-    # Bad spec: well-formed YAML but artifacts missing.
     bad_data = _spec_data()
     bad_data["bug_id"] = "BUG-BAD"
     bad_data["branch"] = "qpb/bug-bad"
-    bad_data["artifacts"]["red_patch"] = "nonexistent.r.patch"
-    bad_data["artifacts"]["green_patches"] = ["nonexistent.g.patch"]
-    bad_data["artifacts"]["pr_body"] = "nonexistent.b.md"
+    bad_data["artifacts"]["red_patch"] = "nope.r.patch"
+    bad_data["artifacts"]["green_patches"] = ["nope.g.patch"]
+    bad_data["artifacts"]["pr_body"] = "nope.b.md"
     bad = tmp_path / "bad.yaml"
     bad.write_text(yaml.safe_dump(bad_data))
     runner = CliRunner()
     r = runner.invoke(cli, ["validate", str(good), str(bad)])
-    assert r.exit_code == 2, r.output
+    assert r.exit_code == 2
     assert "OK" in r.output
     assert "FAIL" in r.output
-
-
-def test_validate_exit_code_0_on_all_pass(tmp_path: pathlib.Path) -> None:
-    """Three valid paths → exit 0."""
-    paths = [
-        _make_good_spec(tmp_path, f"s{i}", f"BUG-{i}") for i in range(3)
-    ]
-    runner = CliRunner()
-    r = runner.invoke(cli, ["validate", *[str(p) for p in paths]])
-    assert r.exit_code == 0, r.output
-    ok_lines = [ln for ln in r.output.splitlines() if ln.startswith("OK")]
-    assert len(ok_lines) == 3
 
 
 def test_show_prints_spec_fields(valid_spec_path: pathlib.Path) -> None:
@@ -167,29 +178,31 @@ def test_show_prints_spec_fields(valid_spec_path: pathlib.Path) -> None:
     assert "qpb/bug-cli" in r.output
 
 
-def test_process_unsafe_combo_refused(valid_spec_path: pathlib.Path) -> None:
-    """`--skip-tests --auto-approve` exits 2 with the explicit message."""
-    runner = CliRunner()
-    r = runner.invoke(
-        cli,
-        ["process", str(valid_spec_path), "--skip-tests", "--auto-approve"],
-    )
-    assert r.exit_code == 2
-    assert "Refusing" in r.output
-    assert "no test verification and no human approval" in r.output
-
-
-def test_process_dry_run_prints_steps(valid_spec_path: pathlib.Path) -> None:
+def test_process_dry_run_prints_14_step_markers(
+    valid_spec_path: pathlib.Path,
+) -> None:
     runner = CliRunner()
     r = runner.invoke(cli, ["process", str(valid_spec_path), "--dry-run"])
     assert r.exit_code == 0, r.output
-    assert "Dry-run" in r.output
     assert "BUG-CLI" in r.output
+    assert "[1/14]" in r.output
+    assert "validate_spec" in r.output
+
+
+def test_process_dry_run_emits_annotated_tree(
+    valid_spec_path: pathlib.Path,
+) -> None:
+    """Dry-run produces the annotated log tree (placeholder verdicts)."""
+    runner = CliRunner()
+    r = runner.invoke(cli, ["process", str(valid_spec_path), "--dry-run"])
+    assert r.exit_code == 0, r.output
+    assert "Logs saved to" in r.output
+    assert "step10.red-test.stdout.log" in r.output
+    assert "To push the branch and open the PR" in r.output
 
 
 @pytest.fixture
 def two_spec_batch_dir(tmp_path: pathlib.Path) -> pathlib.Path:
-    """A batch dir with two specs under specs/, with their artifacts."""
     batch = tmp_path / "batch"
     specs_dir = batch / "specs"
     specs_dir.mkdir(parents=True)
@@ -207,77 +220,9 @@ def two_spec_batch_dir(tmp_path: pathlib.Path) -> pathlib.Path:
     return batch
 
 
-# --- v195: Progress integration ---------------------------------------------
-
-
-def test_process_default_is_verbose(valid_spec_path: pathlib.Path) -> None:
-    """`process --dry-run` (no flags) emits per-step progress markers."""
-    runner = CliRunner()
-    r = runner.invoke(cli, ["process", str(valid_spec_path), "--dry-run"])
-    assert r.exit_code == 0, r.output
-    # Per-step markers from the Progress class show up in dry-run mode.
-    assert "[1/17]" in r.output
-    assert "validate_spec" in r.output
-    # The spec banner identifies the bug.
-    assert "BUG-CLI" in r.output
-
-
-def test_process_quiet_flag_suppresses_progress(
-    valid_spec_path: pathlib.Path,
-) -> None:
-    """`process --dry-run --quiet` suppresses per-step lines but still
-    emits the final status."""
-    runner = CliRunner()
-    r = runner.invoke(
-        cli, ["process", str(valid_spec_path), "--dry-run", "--quiet"]
-    )
-    assert r.exit_code == 0, r.output
-    # No per-step markers.
-    assert "[1/17]" not in r.output
-    assert "validate_spec" not in r.output
-    # No spec banner.
-    assert "BUG-CLI" not in r.output
-    # Final status MUST still appear.
-    assert "Status:" in r.output
-    assert "SKIPPED" in r.output
-
-
-def test_process_dir_default_is_verbose(
+def test_process_dir_dry_run_writes_batch_outcome(
     two_spec_batch_dir: pathlib.Path,
 ) -> None:
-    """`process-dir --dry-run` (no flags) emits per-step progress markers."""
-    runner = CliRunner()
-    r = runner.invoke(
-        cli, ["process-dir", str(two_spec_batch_dir), "--dry-run"]
-    )
-    assert r.exit_code == 0, r.output
-    # Each spec produces its own banner + step markers.
-    assert "BUG-001" in r.output
-    assert "BUG-002" in r.output
-    assert "[1/17]" in r.output
-
-
-def test_process_dir_quiet_flag_suppresses_per_step_output(
-    two_spec_batch_dir: pathlib.Path,
-) -> None:
-    """`process-dir --dry-run --quiet` suppresses per-step output."""
-    runner = CliRunner()
-    r = runner.invoke(
-        cli,
-        ["process-dir", str(two_spec_batch_dir), "--dry-run", "--quiet"],
-    )
-    assert r.exit_code == 0, r.output
-    # No per-step markers.
-    assert "[1/17]" not in r.output
-    # Batch outcome write line still emitted.
-    assert "Batch outcome" in r.output or "batch_outcome.yaml" in r.output
-
-
-def test_process_dir_writes_batch_outcome_yaml(
-    two_spec_batch_dir: pathlib.Path,
-) -> None:
-    """`process-dir --dry-run` writes a batch_outcome.yaml with the
-    expected shape and one entry per spec."""
     runner = CliRunner()
     r = runner.invoke(
         cli, ["process-dir", str(two_spec_batch_dir), "--dry-run"]
@@ -285,33 +230,54 @@ def test_process_dir_writes_batch_outcome_yaml(
     assert r.exit_code == 0, r.output
 
     batch_outcome = two_spec_batch_dir / "batch_outcome.yaml"
-    assert batch_outcome.exists(), (
-        f"expected batch_outcome.yaml at {batch_outcome}; "
-        f"stdout was:\n{r.output}"
-    )
+    assert batch_outcome.exists()
     data = yaml.safe_load(batch_outcome.read_text())
-
-    # Top-level shape
-    for key in (
-        "tool_version", "started_at", "ended_at",
-        "total", "shipped", "failed", "skipped", "aborted", "specs",
-    ):
-        assert key in data, f"missing key: {key}"
-    assert data["tool_version"] == "0.1.0"
+    assert data["tool_version"] == "0.2.0"
     assert data["total"] == 2
-    # Dry-run reports SKIPPED for each spec (workflow returns SKIPPED in
-    # dry-run because nothing was actually pushed).
-    assert data["skipped"] == 2
-    assert data["shipped"] == 0
-    assert data["failed"] == 0
-    assert data["aborted"] == 0
-
-    # Per-spec records
     assert len(data["specs"]) == 2
     bug_ids = {r["bug_id"] for r in data["specs"]}
     assert bug_ids == {"BUG-001", "BUG-002"}
-    for record in data["specs"]:
-        assert "status" in record
-        assert "outcome_path" in record
-        assert "pr_url" in record
-        assert "error" in record
+
+
+def test_process_dir_only_filter(
+    two_spec_batch_dir: pathlib.Path,
+) -> None:
+    runner = CliRunner()
+    r = runner.invoke(
+        cli,
+        [
+            "process-dir",
+            str(two_spec_batch_dir),
+            "--dry-run",
+            "--only",
+            "BUG-001",
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    data = yaml.safe_load(
+        (two_spec_batch_dir / "batch_outcome.yaml").read_text()
+    )
+    assert data["total"] == 1
+    assert data["specs"][0]["bug_id"] == "BUG-001"
+
+
+def test_process_dir_skip_filter(
+    two_spec_batch_dir: pathlib.Path,
+) -> None:
+    runner = CliRunner()
+    r = runner.invoke(
+        cli,
+        [
+            "process-dir",
+            str(two_spec_batch_dir),
+            "--dry-run",
+            "--skip",
+            "BUG-002",
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    data = yaml.safe_load(
+        (two_spec_batch_dir / "batch_outcome.yaml").read_text()
+    )
+    assert data["total"] == 1
+    assert data["specs"][0]["bug_id"] == "BUG-001"

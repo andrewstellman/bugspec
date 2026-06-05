@@ -1,7 +1,88 @@
-# Upstream PR Tool — Design Document (v2, post-Council)
+# bugspec — Design Document
 
 *v1 created 2026-06-05; v2 same day after Protocol 1 Council review (Panelists A/B/C all FIX-REQUIRED on v1). This v2 incorporates 21 numbered fixes from the synthesis at `reviews/council_synthesis.md` plus decisions on 8 open questions. The Council's structural verdict on v1: design shape is sound, every fix is a tightening pass not a redesign.*
 
+*v0.2.0 (post-instruction-197 redesign): two-pass UX collapse. Original
+v1/v2 sections below are kept as historical record; the v0.2.0 section
+immediately following supersedes the CLI surface + approval-gate +
+outcome-schema sections of v2.*
+
+---
+
+## v0.2.0 redesign (instruction 197)
+
+**Why.** Andrew's BUG-001 dry-run on a Java spec surfaced two UX gaps that v0.1.0 couldn't paper over:
+
+1. **Too many options.** `process` shipped with 8+ flags (`--dry-run`, `--skip-tests`, `--auto-approve`, `--log-dir`, `--evidence-lines`, `--quiet`, `--editor`, `--pager`). Most were escape hatches nobody should reach for. The cognitive overhead obscured the one thing operators cared about: "did red→green→sanity actually verify, like we expected?"
+
+2. **Evidence was buried in a 30-line stdout tail.** A non-Java dev couldn't tell at a glance whether `BUILD SUCCESS` vs `BUILD FAILURE` was in the output — and the same problem existed for every runner (pytest's color codes, Jest's mid-stream "Tests:" line, Go's `--- FAIL`). The tool already KNEW whether the regex matched, what line it was on, and what the verdict was — but didn't surface those as first-class evidence.
+
+**The redesign** collapses the CLI to 4 verbs + 2 flags, replaces the in-process approval gate with a two-pass model, and prints an annotated log tree at the end of pass 1.
+
+### CLI surface (v0.2.0)
+
+```
+bugspec process <spec>      [--dry-run] [--force]
+bugspec process-dir <dir>   [--dry-run] [--force] [--only IDS] [--skip IDS]
+bugspec abort <spec>
+bugspec validate <spec>
+bugspec show <spec>
+bugspec --version
+```
+
+Every v0.1.0 flag not listed above is gone. `--force` is the only new flag.
+
+### Two-pass execution
+
+Pass 1 (steps 1-14): validate → auth → dirty-tree → fork-or-locate → fetch + SHA → sync base → create branch → apply red → commit red → red test → apply greens → commit greens → green test → sanity tests. Ends with the annotated log tree + a footer telling the operator the exact command to re-run for pass 2.
+
+Pass 2 (steps 15-17): push branch → open PR → record outcome. Re-verifies `outcome.yaml.pass1.head_sha` against the live branch HEAD before pushing (defensive against operator force-pushes between passes).
+
+The act of re-running `bugspec process <spec>` IS the approval. No prompts, no keypresses, no in-process gate.
+
+### State machine
+
+`detect_state` reads `outcome.yaml` + checks the local branch and returns one of:
+
+| State | Detection | Action |
+|---|---|---|
+| `FRESH` | No outcome.yaml | Run pass 1 |
+| `PASS1_COMPLETE` | `pass1.status == PASS1_COMPLETE` + branch HEAD matches `head_sha` | Run pass 2 |
+| `PASS1_HALTED` | `pass1.status == PASS1_FAILED` | Refuse; suggest `abort` / `--force` |
+| `BRANCH_MISMATCH` | Branch missing OR HEAD doesn't match recorded `head_sha` | Refuse; suggest `abort` / `--force` |
+| `ABORTED` | `pass1.status == ABORTED` | Treat as `FRESH` |
+
+`--force` bypasses state detection: delete the branch, wipe the logs dir, run pass 1.
+
+### Annotated tree rendering
+
+At the end of pass 1 (and in dry-run), `evidence.render_annotated_tree` prints one row per stdout/stderr log file with the verdict + matched line inline:
+
+```
+Logs saved to <log-dir>:
+
+  step10.red-test.stdout.log     ← Red test: exit=1 ✓ VERIFIED_RED
+                                    matched on line 247:
+                                    "[ERROR] Tests run: 1, Failures: 1, ..."
+  step10.red-test.stderr.log     (empty)
+  step13.green-test.stdout.log   ← Green test: exit=0 ✓ VERIFIED_GREEN
+                                    matched on line 251:
+                                    "[INFO] Tests run: 1, Failures: 0, ..."
+```
+
+The matched line + line number are extracted by re-scanning the stdout log with the spec's `expected_stdout_match_regex`. The verdict is `VERIFIED_RED` / `VERIFIED_GREEN` if exit + match both verify, `FAILED` otherwise. Truncation cap: 100 chars.
+
+### outcome.yaml schema (BREAKING)
+
+v0.2.0 splits the outcome into `pass1` and `pass2` sub-blocks; the load-bearing field is `pass1.head_sha`, used by pass 2 to detect mid-pass branch tampering. v0.1.0 outcomes are detected by `is_v01_schema` and logged-as-warning + treated as FRESH.
+
+### What's NOT touched
+
+`subprocess_runner.py` is byte-identical to v0.1.0. The streaming-to-disk + ring-buffer + env-hardening discipline is the substrate the redesign rests on. `spec.py` (the YAML schema) and `git_ops.py` (patch apply/commit) are unchanged.
+
+---
+
+## v1/v2 (historical) below
 ---
 
 ## Purpose
