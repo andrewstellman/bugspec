@@ -341,11 +341,13 @@ Typical violations:
 
 ### go-test
 
+(go-test profile vars are `package` + `test_name`; substitute the package directory selector.)
+
 | Target repo uses... | pre_test_command |
 |---|---|
-| gofmt | `gofmt -l {test_path}` (non-empty output = failure) |
-| goimports | `goimports -l {test_path}` |
-| golangci-lint | `golangci-lint run {test_path}` |
+| gofmt | `gofmt -l {package}` (non-empty output = failure) |
+| goimports | `goimports -l {package}` |
+| golangci-lint | `golangci-lint run {package}` |
 | nothing | leave unset |
 
 ### cargo-test
