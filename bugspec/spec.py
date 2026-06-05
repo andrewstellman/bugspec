@@ -150,6 +150,12 @@ class CommandSpec(BaseModel):
     # Default 1800s (30 min) per design — applies to test commands; git-op
     # timeouts are handled at the subprocess_runner layer.
     timeout_seconds: int = 1800
+    # v0.3.1: per-step pre-test override. If set, overrides the top-level
+    # `BugSpec.pre_test_command` / `pre_test_suggested_fix` for this step
+    # specifically (almost never used in practice — operators set these at
+    # the top level since one pre-test usually applies to both red + green).
+    pre_test_command: str | None = None
+    pre_test_suggested_fix: str | None = None
 
     @field_validator("expected_exit", mode="before")
     @classmethod
@@ -222,6 +228,16 @@ class BugSpec(BaseModel):
     # behaviour.
     profile: str | None = None
     vars: dict[str, Any] | None = None
+
+    # v0.3.1: pre-test hook. Runs after `apply_red_patch` (step 8 → commit_red
+    # at 9) and BEFORE `red_test` (step 11). If `pre_test_command` is unset,
+    # the new step 10 (`pre_test_check`) prints SKIPPED. If set and the
+    # command exits non-zero, pass 1 halts with `pre_test_suggested_fix`
+    # printed to the operator. Profile-var substitution applies the same way
+    # as for `red_test.command` (e.g. `{module}` is replaced from `vars`).
+    # Backwards-compatible: v0.3.0 specs without these fields keep working.
+    pre_test_command: str | None = None
+    pre_test_suggested_fix: str | None = None
 
     # The spec file's parent directory, captured at load time so artifact
     # paths can be resolved relative to it. Not part of the YAML; set by
@@ -318,6 +334,24 @@ class BugSpec(BaseModel):
 
         provenance: dict[str, dict[str, str]] = {}
 
+        # v0.3.1: top-level pre_test_command/pre_test_suggested_fix.
+        # If the spec doesn't set them but the profile has a pre_test default,
+        # inherit from profile. (No built-in profile actually sets one — but
+        # the resolution path is here so a future profile / user-supplied
+        # profile can.) Explicit > profile default.
+        if profile is not None:
+            profile_pre = getattr(profile.defaults, "pre_test", None) or {}
+            if (
+                data.get("pre_test_command") is None
+                and profile_pre.get("command") is not None
+            ):
+                data["pre_test_command"] = profile_pre["command"]
+            if (
+                data.get("pre_test_suggested_fix") is None
+                and profile_pre.get("suggested_fix") is not None
+            ):
+                data["pre_test_suggested_fix"] = profile_pre["suggested_fix"]
+
         # red_test / green_test ------------------------------------------
         for step_name, step_type in (
             ("red_test", "red_test"),
@@ -383,6 +417,55 @@ class BugSpec(BaseModel):
         specs built in-memory (not via `from_yaml`).
         """
         return self._provenance
+
+    # --- v0.3.1 pre-test helpers ---------------------------------------------
+
+    def effective_pre_test_command(self) -> str | None:
+        """Return the resolved pre_test_command for this spec.
+
+        Resolution: explicit `red_test.pre_test_command` > top-level
+        `pre_test_command`. (Per-step takes priority since an operator who
+        bothers setting it at the step level is opting out of inheritance.)
+        Profile-var substitution applies via the same SafeFormatDict used
+        for the test command itself: `{module}` in the spec becomes the
+        value from `vars`, and missing vars render as empty strings.
+        """
+        raw = self.red_test.pre_test_command or self.pre_test_command
+        if raw is None:
+            return None
+        return self._substitute_vars(raw)
+
+    def effective_pre_test_suggested_fix(self) -> str | None:
+        """Return the resolved pre_test_suggested_fix for this spec."""
+        raw = (
+            self.red_test.pre_test_suggested_fix
+            or self.pre_test_suggested_fix
+        )
+        if raw is None:
+            return None
+        return self._substitute_vars(raw)
+
+    def _substitute_vars(self, template: str) -> str:
+        """Render a `{var}` template using this spec's `vars` dict.
+
+        Uses the same SafeFormatDict as the profile renderer so missing
+        keys collapse to empty strings rather than raising.
+        """
+        # Import lazily to dodge an import-cycle (profiles imports spec via
+        # types, and we don't want a hard dep at module-top).
+        from . import profiles as profiles_mod
+
+        merged: dict[str, Any] = {}
+        if self.vars:
+            merged.update(self.vars)
+        safe = profiles_mod._SafeFormatDict(merged)
+        try:
+            return template.format_map(safe)
+        except (KeyError, IndexError, ValueError):
+            # Defensive fallback: if the template references something the
+            # safe-dict can't satisfy, return it verbatim rather than
+            # blowing up at workflow time.
+            return template
 
     # --- Filesystem checks ----------------------------------------------------
 

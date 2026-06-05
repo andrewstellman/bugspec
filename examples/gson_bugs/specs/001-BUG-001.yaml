@@ -18,6 +18,15 @@ vars:
   module: gson
   test_class: Bug001RegressionTest
 
+# v0.3.1: pre-test gate. gson's CI runs `mvn verify` which includes
+# `spotless:check` against google-java-format. Run that locally BEFORE
+# committing the red test so style violations don't surface only after
+# the PR is open. If the check fails, pass 1 halts with the suggested
+# fix command (also a single mvn invocation) — see the [10/15]
+# pre_test_check step.
+pre_test_command: "mvn -pl {module} spotless:check"
+pre_test_suggested_fix: "mvn -pl {module} spotless:apply"
+
 # Required: upstream + fork identity.
 # `upstream` is the PR target; `fork` is where we push from.
 upstream:

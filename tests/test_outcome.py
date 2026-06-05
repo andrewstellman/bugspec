@@ -122,7 +122,7 @@ def test_write_pass1_halt(tmp_path, spec) -> None:
         error="red test verification failed",
         steps_executed=[
             StepOutcome(
-                step_name="10.red_test",
+                step_name="11.red_test",
                 halted=True,
                 halt_reason="red test verification failed",
             )
@@ -137,7 +137,7 @@ def test_write_pass1_halt(tmp_path, spec) -> None:
     )
     payload = yaml.safe_load(out.read_text())
     assert payload["pass1"]["status"] == "PASS1_FAILED"
-    assert payload["pass1"]["halt_step"] == "10.red_test"
+    assert payload["pass1"]["halt_step"] == "11.red_test"
     assert "red test" in payload["pass1"]["halt_reason"]
 
 

@@ -1,0 +1,2 @@
+[INFO] --- spotless-maven-plugin:2.30.0:check (default) @ gson ---
+[ERROR] Failed to execute goal com.diffplug.spotless:spotless-maven-plugin:2.30.0:check

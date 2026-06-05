@@ -1,0 +1,9 @@
+$ dotnet format MyApp.csproj --verify-no-changes
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+src/MyApp/Program.cs(15,5): error WHITESPACE: Fix whitespace formatting. Replace 4 characters with '\\s\\s'.
+src/MyApp/Models/User.cs(42,1): error WHITESPACE: Fix whitespace formatting.
+Formatted code file '/home/runner/MyApp/src/MyApp/Program.cs'.
+Formatted code file '/home/runner/MyApp/src/MyApp/Models/User.cs'.
+
+Exit code: 2

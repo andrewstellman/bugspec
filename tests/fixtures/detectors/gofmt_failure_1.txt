@@ -1,0 +1,5 @@
+$ gofmt -l .
+internal/handlers/auth.go
+internal/handlers/user.go
+cmd/server/main.go
+Error: Process completed with exit code 1.

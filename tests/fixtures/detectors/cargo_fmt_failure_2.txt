@@ -1,0 +1,5 @@
+$ cargo fmt --check
+Diff in src/parser.rs at line 42:
+Diff in src/parser.rs at line 88:
+Diff in tests/integration.rs at line 7:
+error: rustfmt has failed to format multiple files

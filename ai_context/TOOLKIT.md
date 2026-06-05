@@ -34,6 +34,10 @@ pytest tests/test_resolution.py -v
 | `bugspec/progress.py` | ≥80% | UX presentation, but with subtle line-buffering interactions. |
 | `bugspec/cli.py` | ≥60% | Thin wrapper over the rest. Most coverage comes from the click-runner tests in `test_cli.py`. |
 | `bugspec/profiles/__init__.py` | ≥85% | NEW v0.3.0 module. Load-bearing for every profile-based spec; tests are cheap. |
+| `bugspec/ci_check.py` | ≥80% | NEW v0.3.1 module. PR-status query + watch-mode polling — mocked-gh tests cover the hot path. |
+| `bugspec/fix_prompt.py` | ≥80% | NEW v0.3.1 module. Markdown renderer; each scenario (detector-fired, fallback) has a unit test. |
+| `bugspec/detectors/__init__.py` | ≥90% | NEW v0.3.1 registry; thin module — registry list + `run_all_detectors`. |
+| `bugspec/detectors/*.py` (each) | ≥75% | NEW v0.3.1. Each detector tested via fixture-pair (failure-matches + unrelated-rejects). |
 | **TOTAL** | ≥85% | Composite floor — the per-module floors aren't strict union; the total catches regression in any single module. |
 
 If a change causes a per-module floor to fail, either (a) add tests for the new branches, or (b) justify lowering the floor in the PR description with reference to the specific lines that are now uncovered.
@@ -60,6 +64,20 @@ Decision tree:
 - **(b) Is it genuinely new?** → Full new profile per the steps above. Document the choice criterion ("when do you pick THIS profile vs the existing dotnet-xunit?") in the profile's `description` field.
 
 The 10 built-in profiles cover the obvious cases. A new runner usually means a credibly large user base; don't add a profile for a runner you've used twice.
+
+## How to add a new failure detector (v0.3.1)
+
+`bugspec check` runs a registry of failure detectors against the failed CI run's log. Each detector recognizes one runner (Spotless, prettier, pytest, etc.) and emits a `ParsedFailure` the fix-prompt renderer turns into a "Failure N" block. The registry ships 20 detectors covering the common style/format and test-runner failures. Add a new one when an upstream CI you care about emits a failure shape no current detector catches.
+
+Steps:
+
+1. **Decide the detector name.** Short, runner-specific (`spotless`, `cargo-fmt`, `xunit-test`). The name appears in the rendered markdown and in test fixtures.
+2. **Create `bugspec/detectors/<runner>.py`.** Inherit from `FailureDetector`, set `name` + `trigger_patterns` (a list of substrings or regexes that suggest "this log came from MY runner" — false positives are fine, the registry calls `parse()` next), and implement `parse(log) -> ParsedFailure | None`. Aim for 30–50 lines.
+3. **Set conservative `confidence`.** Use `"high"` when the fixtures are real captured logs from a verified run; `"medium"` when you're working from documented output format; `"low"` when fixture sourcing is uncertain (the fix-prompt renderer surfaces confidence to the operator).
+4. **Add fixture pair.** Three files in `tests/fixtures/detectors/`: `<name>_failure_1.txt` + `<name>_failure_2.txt` (the detector MUST match both) + `<name>_unrelated.txt` (a log from a DIFFERENT runner — pick one whose triggers don't overlap, e.g. for `spotless` use prettier output). Don't fabricate fixtures — Panelist B flags those.
+5. **Register the detector.** Import the class in `bugspec/detectors/__init__.py` and add it to the `ALL_DETECTORS` list. The registry runs detectors in list order; order is purely cosmetic (it determines rendered output order when multiple detectors fire on one log).
+6. **Add the unit test.** `tests/detectors/test_<name>.py` — mirror the existing test files. Use `tests/detectors/conftest.py::find_parsed` to assert the detector fires on both failure fixtures and rejects the unrelated fixture, and that `suggested_fix_command` contains the expected runner identifier.
+7. **Bump the registry count test** if applicable (`tests/detectors/test_registry.py::test_registry_has_20_detectors`).
 
 ## The two-pass model from the implementer's side
 

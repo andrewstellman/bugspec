@@ -1,0 +1,4 @@
+$ npx prettier --check src/
+Checking formatting...
+[warn] src/foo.ts
+[warn] Code style issues found in 1 file. Run Prettier with --write to fix.

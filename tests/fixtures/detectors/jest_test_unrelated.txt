@@ -1,0 +1,3 @@
+--- FAIL: TestUserCreate (0.00s)
+    user_test.go:42: expected nil, got error
+FAIL    example.com/user    0.001s

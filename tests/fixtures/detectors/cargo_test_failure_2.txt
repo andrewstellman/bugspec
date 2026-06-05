@@ -1,0 +1,14 @@
+running 2 tests
+test it_works ... FAILED
+
+failures:
+
+---- it_works stdout ----
+thread 'it_works' panicked at 'assertion `left == right` failed
+  left: 4
+ right: 5', src/lib.rs:8:9
+
+failures:
+    it_works
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s

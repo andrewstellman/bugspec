@@ -71,7 +71,7 @@ def test_abort_deletes_branch_and_marks_outcome(
 
     log_dir = tmp_path / "logs"
     log_dir.mkdir(exist_ok=True)
-    (log_dir / "step10.red-test.stdout.log").write_text("kept")
+    (log_dir / "step11.red-test.stdout.log").write_text("kept")
 
     with patch("bugspec.workflow.git_ops") as g, \
          patch("pathlib.Path.exists", return_value=True):

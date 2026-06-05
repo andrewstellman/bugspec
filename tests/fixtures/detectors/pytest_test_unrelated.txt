@@ -1,0 +1,3 @@
+[INFO] Running com.example.OrderTest
+[ERROR] Tests run: 1, Failures: 1, Errors: 0
+[INFO] BUILD FAILURE

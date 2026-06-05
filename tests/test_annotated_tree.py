@@ -175,10 +175,10 @@ def test_render_tree_renders_runner_evidence(
 ) -> None:
     spec = _make_spec(tmp_path, red_regex, green_regex)
     log_dir = tmp_path / "logs"
-    _make_log(log_dir / "step10.red-test.stdout.log", red_content)
-    _make_log(log_dir / "step10.red-test.stderr.log", "")
-    _make_log(log_dir / "step13.green-test.stdout.log", green_content)
-    _make_log(log_dir / "step13.green-test.stderr.log", "")
+    _make_log(log_dir / "step11.red-test.stdout.log", red_content)
+    _make_log(log_dir / "step11.red-test.stderr.log", "")
+    _make_log(log_dir / "step14.green-test.stdout.log", green_content)
+    _make_log(log_dir / "step14.green-test.stderr.log", "")
 
     wr = WorkflowResult(
         bug_id="BUG-RUNNER", status="SHIPPED",
@@ -203,10 +203,10 @@ def test_render_tree_truncates_long_lines(tmp_path: pathlib.Path) -> None:
     spec = _make_spec(tmp_path, r"FOOBAR", r"FOOBAR")
     log_dir = tmp_path / "logs"
     huge = "X" * 500 + " FOOBAR"
-    _make_log(log_dir / "step10.red-test.stdout.log", huge + "\n")
-    _make_log(log_dir / "step10.red-test.stderr.log", "")
-    _make_log(log_dir / "step13.green-test.stdout.log", "FOOBAR\n")
-    _make_log(log_dir / "step13.green-test.stderr.log", "")
+    _make_log(log_dir / "step11.red-test.stdout.log", huge + "\n")
+    _make_log(log_dir / "step11.red-test.stderr.log", "")
+    _make_log(log_dir / "step14.green-test.stdout.log", "FOOBAR\n")
+    _make_log(log_dir / "step14.green-test.stderr.log", "")
     wr = WorkflowResult(
         bug_id="BUG-RUNNER", status="SHIPPED",
         test_results={"red": _pass_tv(1), "green": _pass_tv(0)},

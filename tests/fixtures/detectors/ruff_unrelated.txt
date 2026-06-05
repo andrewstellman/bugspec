@@ -1,0 +1,3 @@
+> Task :checkstyleMain
+[ant:checkstyle] [ERROR] src/main/java/Hello.java:7:3: Missing a Javadoc comment. [JavadocMethod]
+:checkstyleMain FAILED

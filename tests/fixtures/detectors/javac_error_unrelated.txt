@@ -1,0 +1,4 @@
+$ ruff check .
+src/main.py:3:1: F401 [*] `os` imported but unused
+Found 1 error.
+[*] 1 fixable with the `--fix` option.

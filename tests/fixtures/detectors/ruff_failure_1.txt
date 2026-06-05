@@ -1,0 +1,7 @@
+$ ruff check .
+src/main.py:3:1: F401 [*] `os` imported but unused
+src/main.py:25:5: E501 Line too long (122 > 100 characters)
+src/utils.py:10:1: E402 Module level import not at top of file
+Found 3 errors.
+[*] 1 fixable with the `--fix` option (1 hidden fix can be enabled with the `--unsafe-fixes` option).
+Error: Process completed with exit code 1.

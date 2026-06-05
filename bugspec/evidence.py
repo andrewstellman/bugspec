@@ -138,12 +138,24 @@ def render_annotated_tree(
     # are absent.
     tests = getattr(workflow_result, "test_results", {}) or {}
 
+    # --- Pre-test row (v0.3.1) ------------------------------------------------
+    # Only emit a row when the spec actually configured a pre_test_command —
+    # otherwise the SKIPPED status is implicit and the tree stays clean.
+    if spec.effective_pre_test_command() is not None:
+        _render_pre_test_row(
+            console,
+            log_dir=log_dir,
+            workflow_result=workflow_result,
+        )
+
     # --- Red test row ---------------------------------------------------------
     red_tv = tests.get("red")
     _render_test_row(
         console,
         log_dir=log_dir,
-        basename="step10.red-test",
+        # v0.3.1: red-test log basename is now step11 (was step10; step 10
+        # is now pre_test_check).
+        basename="step11.red-test",
         label="Red test",
         tv=red_tv,
         expected_zero=False,
@@ -156,7 +168,8 @@ def render_annotated_tree(
     _render_test_row(
         console,
         log_dir=log_dir,
-        basename="step13.green-test",
+        # v0.3.1: green-test log basename is now step14 (was step13).
+        basename="step14.green-test",
         label="Green test",
         tv=green_tv,
         expected_zero=True,
@@ -255,6 +268,72 @@ def _render_test_row(
         console.print(f"  {stderr_path.name}", highlight=False)
 
 
+def _render_pre_test_row(
+    console: Console,
+    *,
+    log_dir: pathlib.Path,
+    workflow_result: Any,
+) -> None:
+    """Render the pre_test_check log row in the annotated tree.
+
+    Emits one line for the captured stdout log (status derives from the
+    workflow's `steps_executed` entry for `10.pre_test_check`: OK, FAILED,
+    or skipped). When the step ran (log file present), the stderr log is
+    also listed for completeness.
+    """
+    stdout_path = log_dir / "step10.pre-test-check.stdout.log"
+    stderr_path = log_dir / "step10.pre-test-check.stderr.log"
+
+    # Inspect the workflow result to derive a verdict label.
+    step_label = "Pre-test check"
+    verdict = "(not run)"
+    indicator: str | None = None
+    for so in (
+        getattr(workflow_result, "steps_executed", None) or []
+    ):
+        if so.step_name == "10.pre_test_check":
+            if so.halted:
+                verdict = "FAILED"
+                indicator = "FAIL"
+            elif so.skipped:
+                verdict = "SKIPPED"
+                indicator = None
+            else:
+                verdict = "OK"
+                indicator = "OK"
+            break
+
+    if indicator == "OK":
+        mark = "[green]OK[/green]"
+        console.print(
+            f"  {stdout_path.name}     "
+            f"← {step_label}: {mark} {verdict}",
+            highlight=False,
+        )
+    elif indicator == "FAIL":
+        mark = "[red]FAIL[/red]"
+        console.print(
+            f"  {stdout_path.name}     "
+            f"← {step_label}: {mark} {verdict}",
+            highlight=False,
+        )
+    else:
+        # Skipped or not-run.
+        console.print(
+            f"  {stdout_path.name}     "
+            f"[dim]← {step_label}: {verdict}[/dim]",
+            highlight=False,
+        )
+
+    if _file_is_empty(stderr_path) or not stderr_path.exists():
+        console.print(
+            f"  {stderr_path.name}       [dim](empty)[/dim]",
+            highlight=False,
+        )
+    else:
+        console.print(f"  {stderr_path.name}", highlight=False)
+
+
 def _render_sanity_row(
     console: Console,
     *,
@@ -263,8 +342,9 @@ def _render_sanity_row(
     spec_name: str,
     tv: Any,
 ) -> None:
-    stdout_path = log_dir / f"step14.sanity-{index}.stdout.log"
-    stderr_path = log_dir / f"step14.sanity-{index}.stderr.log"
+    # v0.3.1: sanity log basename is now step15 (was step14).
+    stdout_path = log_dir / f"step15.sanity-{index}.stdout.log"
+    stderr_path = log_dir / f"step15.sanity-{index}.stderr.log"
     if tv is None:
         console.print(
             f"  {stdout_path.name}     "

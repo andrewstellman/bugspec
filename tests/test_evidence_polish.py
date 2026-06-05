@@ -94,15 +94,15 @@ def test_empty_stderr_renders_empty_token(tmp_path: pathlib.Path) -> None:
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
     # Red: stdout has the matching line, stderr is empty.
-    (log_dir / "step10.red-test.stdout.log").write_text(
+    (log_dir / "step11.red-test.stdout.log").write_text(
         "Tests run: 1, Failures: 1\n"
     )
-    (log_dir / "step10.red-test.stderr.log").write_text("")
+    (log_dir / "step11.red-test.stderr.log").write_text("")
     # Green: same shape.
-    (log_dir / "step13.green-test.stdout.log").write_text(
+    (log_dir / "step14.green-test.stdout.log").write_text(
         "Tests run: 1, Failures: 0\n"
     )
-    (log_dir / "step13.green-test.stderr.log").write_text("")
+    (log_dir / "step14.green-test.stderr.log").write_text("")
 
     result = WorkflowResult(
         bug_id=spec.bug_id, status="SHIPPED",
@@ -121,10 +121,10 @@ def test_empty_stdout_also_renders_empty(tmp_path: pathlib.Path) -> None:
     )
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
-    (log_dir / "step10.red-test.stdout.log").write_text("")
-    (log_dir / "step10.red-test.stderr.log").write_text("")
-    (log_dir / "step13.green-test.stdout.log").write_text("")
-    (log_dir / "step13.green-test.stderr.log").write_text("")
+    (log_dir / "step11.red-test.stdout.log").write_text("")
+    (log_dir / "step11.red-test.stderr.log").write_text("")
+    (log_dir / "step14.green-test.stdout.log").write_text("")
+    (log_dir / "step14.green-test.stderr.log").write_text("")
 
     result = WorkflowResult(
         bug_id=spec.bug_id, status="SHIPPED",
@@ -145,12 +145,12 @@ def test_no_regex_step_renders_exit_only_warning(
     )
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
-    (log_dir / "step10.red-test.stdout.log").write_text("some output\n")
-    (log_dir / "step10.red-test.stderr.log").write_text("")
-    (log_dir / "step13.green-test.stdout.log").write_text(
+    (log_dir / "step11.red-test.stdout.log").write_text("some output\n")
+    (log_dir / "step11.red-test.stderr.log").write_text("")
+    (log_dir / "step14.green-test.stdout.log").write_text(
         "Tests run: 1, Failures: 0\n"
     )
-    (log_dir / "step13.green-test.stderr.log").write_text("")
+    (log_dir / "step14.green-test.stderr.log").write_text("")
 
     result = WorkflowResult(
         bug_id=spec.bug_id, status="SHIPPED",
@@ -174,14 +174,14 @@ def test_step_with_regex_does_not_render_exit_only_warning(
     )
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
-    (log_dir / "step10.red-test.stdout.log").write_text(
+    (log_dir / "step11.red-test.stdout.log").write_text(
         "Tests run: 1, Failures: 1\n"
     )
-    (log_dir / "step10.red-test.stderr.log").write_text("")
-    (log_dir / "step13.green-test.stdout.log").write_text(
+    (log_dir / "step11.red-test.stderr.log").write_text("")
+    (log_dir / "step14.green-test.stdout.log").write_text(
         "Tests run: 1, Failures: 0\n"
     )
-    (log_dir / "step13.green-test.stderr.log").write_text("")
+    (log_dir / "step14.green-test.stderr.log").write_text("")
 
     result = WorkflowResult(
         bug_id=spec.bug_id, status="SHIPPED",

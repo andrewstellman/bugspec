@@ -1,17 +1,21 @@
-"""click-based CLI for bugspec v0.2.0.
+"""click-based CLI for bugspec.
 
-Surface (per instruction 197 "Final CLI surface"):
+v0.3.1 surface:
 
   process <spec>      [--dry-run] [--force]
   process-dir <dir>   [--dry-run] [--force] [--only IDS] [--skip IDS]
   abort <spec>
   validate <spec>
   show <spec>
+  check <spec>        [--watch] [--interval N] [--timeout N]   ← v0.3.1
   --version
 
-Everything else (`--skip-tests`, `--auto-approve`, `--log-dir`, etc.) is
-removed in v0.2.0 — the two-pass model and the annotated tree replace
-them.
+Six subcommands total. `bugspec check` is the post-pass-2 verb: it
+queries `gh pr checks` for the open PR, optionally watches via Rich
+`Live` until all checks terminate, and on failure generates a
+self-contained markdown fix-prompt package (`ci_fix_prompt_<ts>.md`
+under the spec's logs dir) the operator can hand to any AI coding
+assistant.
 """
 
 from __future__ import annotations
@@ -92,7 +96,7 @@ def process(
     log_dir = _log_dir_for(spec, spec_path)
     runner = SubprocessRunner(log_dir=log_dir)
     console = Console()
-    progress = Progress(console=console, total_steps=14)
+    progress = Progress(console=console, total_steps=15)
     started_at = _iso_now()
 
     state, result, outcome_data = process_spec(
@@ -159,6 +163,13 @@ def process(
         if pr_url:
             console.print(f"\nPR opened: {pr_url}")
         console.print(f"Outcome recorded: {out_path}")
+        # v0.3.1: post-pass-2 message explaining CI-check follow-up.
+        if result.status == "SHIPPED" and pr_url:
+            progress.post_pass2_ci_check_message(
+                target_owner=spec.upstream.owner,
+                target_repo=spec.upstream.repo,
+                spec_path=spec_path,
+            )
     sys.exit(0 if result.status in ("SHIPPED", "SKIPPED") else 1)
 
 
@@ -204,7 +215,7 @@ def process_dir(
     batch_started_at = _iso_now()
 
     console = Console()
-    progress = Progress(console=console, total_steps=14)
+    progress = Progress(console=console, total_steps=15)
     progress.batch_header(len(spec_files))
     for sp in spec_files:
         try:
@@ -352,7 +363,7 @@ def abort(spec_path: pathlib.Path) -> None:
     log_dir = _log_dir_for(spec, spec_path)
     runner = SubprocessRunner(log_dir=log_dir)
     console = Console()
-    progress = Progress(console=console, total_steps=14)
+    progress = Progress(console=console, total_steps=15)
     abort_spec(
         spec,
         spec_path=spec_path,
@@ -506,6 +517,201 @@ def show(spec_path: pathlib.Path) -> None:
 
     click.echo("")
     click.echo(f"pr title: {spec.pr.title}")
+
+
+# --- check (v0.3.1) ---------------------------------------------------------
+
+
+@cli.command()
+@click.argument(
+    "spec_path", type=click.Path(exists=True, path_type=pathlib.Path)
+)
+@click.option(
+    "--watch",
+    is_flag=True,
+    help="Poll until all checks reach a terminal state (or --timeout).",
+)
+@click.option(
+    "--interval",
+    type=int,
+    default=30,
+    show_default=True,
+    help="Seconds between polls in --watch mode.",
+)
+@click.option(
+    "--timeout",
+    type=int,
+    default=1800,
+    show_default=True,
+    help="Max total wait time for --watch (seconds).",
+)
+def check(
+    spec_path: pathlib.Path,
+    watch: bool,
+    interval: int,
+    timeout: int,
+) -> None:
+    """Query the PR's CI checks; on failure write a fix-prompt package.
+
+    Exit codes: 0 = all checks success, 1 = any failure, 2 = any
+    pending/running. SIGINT in --watch mode exits 130.
+    """
+    from . import ci_check, fix_prompt as fix_prompt_mod
+    from .detectors import run_all_detectors
+
+    spec = _load_spec(spec_path)
+    console = Console()
+
+    try:
+        if watch:
+            try:
+                poll = ci_check.watch_pr_checks(
+                    spec_path,
+                    bug_id=spec.bug_id,
+                    interval_seconds=interval,
+                    timeout_seconds=timeout,
+                    console=console,
+                )
+            except KeyboardInterrupt:
+                sys.exit(130)
+        else:
+            poll = ci_check.check_pr_status(
+                spec_path, bug_id=spec.bug_id
+            )
+            ci_check.render_snapshot(poll, console)
+    except ci_check.CheckPreconditionError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    except RuntimeError as exc:
+        click.echo(f"gh query failed: {exc}", err=True)
+        sys.exit(1)
+
+    failures = poll.failures
+    if failures:
+        # Fetch logs for each failure via gh run view --log-failed and
+        # run the detector registry across each. Best-effort: a missing
+        # log → "" → fallback markdown.
+        failed_logs: dict[str, str] = {}
+        detected: dict[str, list] = {}
+        for f in failures:
+            run_id = ci_check.extract_run_id(f.details_url) or ""
+            log = ci_check.gh_run_view_log_failed(
+                poll.pr_owner, poll.pr_repo, run_id
+            ) if run_id else ""
+            failed_logs[f.name] = log
+            detected[f.name] = run_all_detectors(log) if log else []
+
+        # Target-repo context fetch — best-effort, fail-open.
+        target_ctx = _fetch_target_repo_context(
+            poll.pr_owner, poll.pr_repo
+        )
+
+        ci_summaries = [
+            fix_prompt_mod.CheckSummary(
+                name=c.name,
+                state=c.state,
+                conclusion=c.conclusion,
+                details_url=c.details_url,
+            )
+            for c in poll.checks
+        ]
+        log_dir = spec_path.parent / "logs" / spec.bug_id
+        log_dir.mkdir(parents=True, exist_ok=True)
+        fork_clone_dir = None
+        if spec.fork.clone_dir:
+            fork_clone_dir = pathlib.Path(spec.fork.clone_dir).expanduser()
+        paths = fix_prompt_mod.BugspecPaths(
+            spec_path=spec_path,
+            red_patch_path=spec.artifacts.red_patch,
+            green_patch_paths=list(spec.artifacts.green_patches),
+            log_dir=log_dir,
+            fork_clone_dir=fork_clone_dir,
+        )
+        markdown = fix_prompt_mod.render_fix_prompt(
+            spec=spec,
+            pr_url=poll.pr_url,
+            pr_owner=poll.pr_owner,
+            pr_repo=poll.pr_repo,
+            base_branch=spec.upstream.base_branch,
+            fork_clone_dir=fork_clone_dir,
+            ci_checks=ci_summaries,
+            failed_logs=failed_logs,
+            detected_failures=detected,
+            target_repo_context=target_ctx,
+            bugspec_paths=paths,
+        )
+        out_filename = fix_prompt_mod.fix_prompt_filename()
+        out_path = log_dir / out_filename
+        out_path.write_text(markdown, encoding="utf-8")
+
+        click.echo(f"\nFix prompt written to: {out_path}")
+        click.echo("\nHand it to any AI coding assistant:")
+        click.echo(f"   Claude Code:   claude --max-turns 30 < {out_path}")
+        click.echo(
+            f"   Cursor:        open the file in Cursor and prompt "
+            f"\"fix per the package\""
+        )
+        click.echo(f"   Codex:         codex run < {out_path}")
+        click.echo(f"   Aider:         aider --message-file {out_path}")
+        click.echo(f"   Other:         cat {out_path}  (then paste)")
+
+    sys.exit(poll.exit_code())
+
+
+def _fetch_target_repo_context(owner: str, repo: str):
+    """Best-effort fetch of CONTRIBUTING.md + style enforcer hints.
+
+    Imports here to keep the top-of-module import block clean for the
+    common case where `bugspec check` is never invoked.
+    """
+    from . import ci_check, fix_prompt as fix_prompt_mod
+    import base64
+
+    ctx = fix_prompt_mod.TargetRepoContext()
+    payload = ci_check.gh_api_get(
+        f"/repos/{owner}/{repo}/contents/CONTRIBUTING.md"
+    )
+    if payload and isinstance(payload, dict) and payload.get("content"):
+        try:
+            decoded = base64.b64decode(payload["content"]).decode(
+                "utf-8", errors="replace"
+            )
+            ctx.contributing_excerpt = "\n".join(decoded.splitlines()[:80])
+        except (ValueError, TypeError):
+            pass
+    # Detect common style-enforcer files (best-effort).
+    style_files = (
+        ("pom.xml", "Spotless / Checkstyle (Java)"),
+        (".prettierrc", "Prettier"),
+        (".prettierrc.json", "Prettier"),
+        ("pyproject.toml", "ruff / black / flake8 (Python)"),
+        (".rubocop.yml", "RuboCop (Ruby)"),
+        (".editorconfig", "EditorConfig"),
+        (".eslintrc.json", "ESLint"),
+        (".scalafmt.conf", "Scalafmt"),
+        ("rustfmt.toml", "rustfmt"),
+    )
+    for path, label in style_files:
+        payload = ci_check.gh_api_get(
+            f"/repos/{owner}/{repo}/contents/{path}"
+        )
+        if payload and isinstance(payload, dict) and payload.get("content"):
+            try:
+                decoded = base64.b64decode(payload["content"]).decode(
+                    "utf-8", errors="replace"
+                )
+                # Cap at 60 lines so the package stays readable.
+                ctx.style_configs[path] = "\n".join(
+                    decoded.splitlines()[:60]
+                )
+                if label not in ctx.detected_enforcers:
+                    ctx.detected_enforcers.append(label)
+            except (ValueError, TypeError):
+                continue
+    return ctx
+
+
+# --- entry point ------------------------------------------------------------
 
 
 def main() -> None:

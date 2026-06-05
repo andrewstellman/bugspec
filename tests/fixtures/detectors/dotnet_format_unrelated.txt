@@ -1,0 +1,5 @@
+$ bundle exec rubocop
+Inspecting 5 files
+.....
+
+5 files inspected, no offenses detected

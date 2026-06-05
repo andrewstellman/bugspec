@@ -1,0 +1,11 @@
+$ black --check --diff .
+--- src/models.py    2026-06-04 12:30:00.000000 +0000
++++ src/models.py    2026-06-04 12:30:00.000000 +0000
+@@ -10,3 +10,7 @@
+-def foo(x): return x+1
++def foo(x):
++    return x + 1
++
++
+would reformat src/models.py
+Oh no! 1 file would be reformatted.

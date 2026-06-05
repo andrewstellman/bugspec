@@ -51,6 +51,11 @@ class ProfileDefaults(BaseModel):
     All sub-blocks (`red_test`, `green_test`, `sanity_test`) are optional;
     when a block is absent the resolver falls through to the spec.py
     field default for any field not explicitly set on the spec step.
+
+    v0.3.1 adds `pre_test` — a spec-level sub-block (not per-step) with
+    `command` + `suggested_fix` keys. No built-in profile actually sets
+    these; they're declared null so the shape is consistent across all
+    profiles and so user-supplied profiles can extend.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -58,6 +63,7 @@ class ProfileDefaults(BaseModel):
     red_test: dict[str, Any] = Field(default_factory=dict)
     green_test: dict[str, Any] = Field(default_factory=dict)
     sanity_test: dict[str, Any] = Field(default_factory=dict)
+    pre_test: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProfileTemplates(BaseModel):

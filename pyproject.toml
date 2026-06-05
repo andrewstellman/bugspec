@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bugspec"
-version = "0.3.0"
+version = "0.3.1"
 description = "A language-agnostic standard for documenting TDD-reproducible bug fixes, with a reference CLI that files them as upstream GitHub PRs."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,0 +1,14 @@
+  Determining projects to restore...
+  Restored /home/runner/work/myapp/MyApp.csproj
+[xUnit.net 00:00:00.32] MyApp.Tests.UserTests.CreateUser_NullName_Throws [FAIL]
+  Failed MyApp.Tests.UserTests.CreateUser_NullName_Throws [22 ms]
+  Error Message:
+   System.NullReferenceException : Object reference not set to an instance of an object.
+  Stack Trace:
+     at MyApp.User..ctor(String name) in /home/runner/work/myapp/src/User.cs:line 12
+
+Test Run Failed.
+Total tests: 5
+     Passed: 4
+     Failed: 1
+Failed!  - Failed:     1, Passed:     4, Skipped:     0, Total:     5

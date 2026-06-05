@@ -1,0 +1,12 @@
+$ cargo fmt --all -- --check
+Diff in /home/runner/work/myapp/src/main.rs at line 5:
+ fn main() {
+-    let x = 1;
+-    let y = 2;
+-    println!("{}", x+y);
++    let x = 1;
++    let y = 2;
++    println!("{}", x + y);
+ }
+Diff in /home/runner/work/myapp/src/lib.rs at line 12:
+Error: Process completed with exit code 1.

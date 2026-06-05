@@ -1,0 +1,5 @@
+$ black --check src/
+would reformat src/foo.py
+would reformat src/bar.py
+Oh no! 2 files would be reformatted.
+Error: Process completed with exit code 1.

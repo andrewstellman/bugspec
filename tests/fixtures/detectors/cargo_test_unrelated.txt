@@ -1,0 +1,5 @@
+ FAIL  src/foo.test.ts
+  ● foo › bar
+    expect(received).toBe(expected)
+Test Suites: 1 failed, 0 passed, 1 total
+Tests:       1 failed, 0 passed, 1 total

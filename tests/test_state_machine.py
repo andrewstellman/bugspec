@@ -111,7 +111,7 @@ def test_state_halted_when_pass1_failed(spec, spec_path, runner) -> None:
         {
             "pass1": {
                 "status": "PASS1_FAILED",
-                "halt_step": "10.red_test",
+                "halt_step": "11.red_test",
                 "halt_reason": "red test passed unexpectedly",
             },
             "pass2": {"status": "PENDING"},

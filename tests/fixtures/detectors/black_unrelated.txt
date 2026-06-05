@@ -1,0 +1,3 @@
+$ gofmt -l .
+internal/foo/bar.go
+internal/foo/baz.go

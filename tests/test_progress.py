@@ -279,8 +279,8 @@ def test_dry_run_uses_progress_layer_consistently() -> None:
     p.dry_run_step(2, "auth_check", "gh auth status")
     out = _output(c)
     # Same [N/17] step marker layout for both real and dry-run lines.
-    assert "[1/14] validate_spec" in out
-    assert "[2/14] auth_check" in out
+    assert "[1/15] validate_spec" in out
+    assert "[2/15] auth_check" in out
     assert "dry-run" in out
     assert "gh auth status" in out
 

@@ -1,0 +1,15 @@
+> myapp@1.0.0 lint
+> eslint src/
+
+/home/runner/work/myapp/src/components/Foo.tsx
+   5:1   error    'React' is defined but never used         no-unused-vars
+  12:7   error    Missing return type on function           @typescript-eslint/explicit-function-return-type
+  44:21  warning  Avoid using `any` type                    @typescript-eslint/no-explicit-any
+
+/home/runner/work/myapp/src/utils.ts
+  3:1  error  Strings must use singlequote  quotes
+
+3 problems (3 errors, 1 warning)
+  2 errors and 0 warnings potentially fixable with the `--fix` option.
+
+Error: Process completed with exit code 1.

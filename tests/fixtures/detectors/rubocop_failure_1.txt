@@ -1,0 +1,15 @@
+$ bundle exec rubocop
+Inspecting 24 files
+.C..........F............
+
+Offenses:
+
+app/models/user.rb:10:1: C: Style/Documentation: Missing top-level class documentation comment.
+class User < ApplicationRecord
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+app/controllers/posts_controller.rb:42:5: W: Lint/UnusedMethodArgument: Unused method argument - foo.
+def index(foo)
+    ^^^
+
+24 files inspected, 2 offenses detected

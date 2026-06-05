@@ -1,0 +1,8 @@
+[info] Welcome to sbt 1.9.7
+[info] Loading global plugins from ~/.sbt/1.0/plugins
+[info] Loading project definition from /home/runner/work/myapp/project
+[info] Loading settings for project root
+> scalafmtCheck
+[error] /home/runner/work/myapp/core/src/main/scala/Foo.scala isn't formatted properly!
+[error] /home/runner/work/myapp/core/src/main/scala/Bar.scala isn't formatted properly!
+[error] (Compile / scalafmtCheck) Scalafmt check failed: 2 files unformatted

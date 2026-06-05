@@ -1,0 +1,9 @@
+$ scalafmt --check
+--- /src/main/scala/Hello.scala
++++ /src/main/scala/Hello.scala (reformatted)
+@@ -3,3 +3,5 @@
+-class Hello { def main(): Unit = println("hi") }
++class Hello {
++  def main(): Unit = println("hi")
++}
+2 files reformatted. To apply, run `scalafmt`.

@@ -1,0 +1,10 @@
+=== RUN   TestParser
+    parser_test.go:55: parse error: unexpected token
+    parser_test.go:60: got nil, want non-nil
+--- FAIL: TestParser (0.02s)
+=== RUN   TestParser_Edge
+    parser_test.go:115: panic: index out of range
+--- FAIL: TestParser_Edge (0.00s)
+FAIL
+FAIL    github.com/foo/bar/internal/parser    0.018s
+FAIL

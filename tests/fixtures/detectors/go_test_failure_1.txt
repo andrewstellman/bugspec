@@ -1,0 +1,11 @@
+=== RUN   TestUserCreate
+--- PASS: TestUserCreate (0.00s)
+=== RUN   TestUserUpdate
+    user_test.go:42: expected name to be "alice", got "bob"
+--- FAIL: TestUserUpdate (0.00s)
+=== RUN   TestUserDelete
+    user_test.go:88: timeout waiting for delete
+--- FAIL: TestUserDelete (1.00s)
+FAIL
+exit status 1
+FAIL    example.com/user    1.005s

@@ -1,0 +1,10 @@
+$ bundle exec rubocop --parallel
+Inspecting 88 files using 4 processes
+
+Offenses:
+
+lib/utils/helpers.rb:5:80: C: Layout/LineLength: Line is too long. [105/100]
+spec/models/user_spec.rb:18:3: W: RSpec/DescribedClass: Use described_class instead.
+spec/factories/posts.rb:7:1: E: Lint/Syntax: unexpected end-of-input.
+
+88 files inspected, 3 offenses detected

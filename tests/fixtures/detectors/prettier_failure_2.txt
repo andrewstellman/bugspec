@@ -1,0 +1,8 @@
+> myapp@1.0.0 lint
+> prettier --check "src/**/*.{ts,tsx,js,jsx}"
+
+Checking formatting...
+[warn] src/index.ts
+[warn] src/server.ts
+[warn] Forgot to run Prettier? Run `npm run format` to fix.
+[warn] Code style issues found in 2 files.

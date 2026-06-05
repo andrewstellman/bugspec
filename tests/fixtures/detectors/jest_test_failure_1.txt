@@ -1,0 +1,23 @@
+ FAIL  src/components/Foo.test.tsx
+  Foo
+    ✓ renders without crashing (12 ms)
+    ✗ handles edge case (8 ms)
+
+  ● Foo > handles edge case
+
+    expect(received).toEqual(expected) // deep equality
+
+    Expected: 42
+    Received: undefined
+
+      18 |     const result = computeFoo(input);
+    > 19 |     expect(result).toEqual(42);
+
+ FAIL  src/utils/helpers.test.ts
+  helpers
+    ✓ format date works (3 ms)
+    ✗ parseAmount handles negative (4 ms)
+
+Test Suites: 2 failed, 5 passed, 7 total
+Tests:       2 failed, 22 passed, 24 total
+Snapshots:   0 total

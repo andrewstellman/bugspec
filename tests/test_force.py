@@ -94,7 +94,7 @@ def test_force_on_pass1_halted_runs_pass1_again(
             {
                 "pass1": {
                     "status": "PASS1_FAILED",
-                    "halt_step": "10.red_test",
+                    "halt_step": "11.red_test",
                 },
                 "pass2": {"status": "PENDING"},
             }

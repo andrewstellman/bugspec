@@ -87,13 +87,16 @@ def write_pass1_outcome(
     tests = workflow_result.test_results or {}
     red_block = None
     if "red" in tests:
+        # v0.3.1: red-test log basename is now step11 (was step10; step 10
+        # is now pre_test_check).
         red_block = _serialize_test_block(
-            tests["red"], log_dir, "step10.red-test"
+            tests["red"], log_dir, "step11.red-test"
         )
     green_block = None
     if "green" in tests:
+        # v0.3.1: green-test log basename is now step14 (was step13).
         green_block = _serialize_test_block(
-            tests["green"], log_dir, "step13.green-test"
+            tests["green"], log_dir, "step14.green-test"
         )
 
     sanity_list: list[dict] = []
@@ -105,7 +108,8 @@ def write_pass1_outcome(
                 "name": st_spec.name,
                 "exit_code": st_tv.exit_code,
                 "verdict": "PASS" if st_tv.passed else "FAIL",
-                "log_path": str(log_dir / f"step14.sanity-{i}.stdout.log"),
+                # v0.3.1: sanity log basename is now step15 (was step14).
+                "log_path": str(log_dir / f"step15.sanity-{i}.stdout.log"),
             }
         )
 
@@ -127,6 +131,10 @@ def write_pass1_outcome(
 
     # Halt diagnosis: pick the first step in steps_executed flagged
     # `halted=True`. If none, leave halt_step / halt_reason null.
+    # v0.3.1: pre_test_check is now a valid halt_step value (the new
+    # step 10) — surfaces in outcome.yaml as "10.pre_test_check"
+    # following the existing "<n>.<step_name>" convention so consumers
+    # (bugspec check, halt_explanation, etc.) see a consistent shape.
     halt_step = None
     halt_reason = None
     for so in workflow_result.steps_executed:

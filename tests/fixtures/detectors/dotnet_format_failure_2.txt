@@ -1,0 +1,6 @@
+> dotnet format style --verify-no-changes
+src/MyLib/Calculator.cs(8,9): warning IDE0040: Add accessibility modifiers
+src/MyLib/Calculator.cs(8,9): warning IDE0040: Add accessibility modifiers
+src/MyLib/Stringifier.cs(14,5): error IDE0073: The file header is missing or incorrect
+2 files need to be formatted
+Run `dotnet format` to fix.

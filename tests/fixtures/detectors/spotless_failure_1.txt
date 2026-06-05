@@ -1,0 +1,25 @@
+[INFO] Scanning for projects...
+[INFO] -------------------------< com.google.code.gson:gson >--------------------------
+[INFO] Building Gson 2.11.0
+[INFO] --- spotless-maven-plugin:2.30.0:check (default) @ gson ---
+[INFO] Spotless found unformatted files. Run 'mvn spotless:apply' to fix them.
+[ERROR] Failed to execute goal com.diffplug.spotless:spotless-maven-plugin:2.30.0:check (default) on project gson: The following files had format violations:
+[ERROR]     gson/src/test/java/com/google/gson/regression/Bug001RegressionTest.java
+[ERROR]         @@ -22,11 +22,18 @@
+[ERROR]            public void treeWriterAcceptsFiniteBigDecimalLikeStreamWriter() {
+[ERROR]              Gson gson = new GsonBuilder().setStrictness(Strictness.STRICT).create();
+[ERROR]              BigDecimal finiteHuge = new BigDecimal("1E400");
+[ERROR] -          boolean stringOk;
+[ERROR] -          try { Object u = gson.toJson(finiteHuge, Number.class); stringOk = (u != null); }
+[ERROR] -          catch (RuntimeException e) { stringOk = false; }
+[ERROR] +          boolean stringOk;
+[ERROR] +          try {
+[ERROR] +            Object u = gson.toJson(finiteHuge, Number.class);
+[ERROR] +            stringOk = (u != null);
+[ERROR] +          } catch (RuntimeException e) {
+[ERROR] +            stringOk = false;
+[ERROR] +          }
+[ERROR]         Run 'mvn spotless:apply' to fix these violations.
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+> Task :compileJava FAILED
+src/main/java/Hello.java:10: error: method does not override or implement a method from a supertype
+src/main/java/Hello.java:15: error: cannot find symbol
+  symbol: variable foo
+src/main/java/World.java:7: error: class World is public, should be declared in a file named World.java
+3 errors
+FAILURE: Build failed with an exception.

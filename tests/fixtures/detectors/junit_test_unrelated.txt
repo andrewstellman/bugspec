@@ -1,0 +1,9 @@
+============================= test session starts ==============================
+collected 5 items
+
+tests/test_foo.py::test_alpha PASSED
+tests/test_foo.py::test_beta FAILED
+
+=========================== short test summary info ============================
+FAILED tests/test_foo.py::test_beta - assert 1 == 2
+========================= 1 failed, 4 passed in 0.05s ==========================

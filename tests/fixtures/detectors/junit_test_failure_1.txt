@@ -1,0 +1,16 @@
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.google.gson.regression.Bug001RegressionTest
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.182 s <<< FAILURE! - in com.google.gson.regression.Bug001RegressionTest
+[ERROR] com.google.gson.regression.Bug001RegressionTest.treeWriterAcceptsFiniteBigDecimalLikeStreamWriter  Time elapsed: 0.181 s  <<< FAILURE!
+expected: <true> but was: <false>
+    at app//com.google.common.truth.Subject.failWithoutActual(Subject.java:553)
+
+[INFO] Results:
+[INFO]
+[ERROR] Failures:
+[ERROR]   Bug001RegressionTest.treeWriterAcceptsFiniteBigDecimalLikeStreamWriter:42 expected:<true> but was:<false>
+[INFO]
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE

@@ -1,0 +1,7 @@
+$ npx prettier --check src/
+Checking formatting...
+[warn] src/components/Foo.tsx
+[warn] src/components/Bar.tsx
+[warn] src/utils/helpers.js
+[warn] Code style issues found in 3 files. Run Prettier with --write to fix.
+Error: Process completed with exit code 1.

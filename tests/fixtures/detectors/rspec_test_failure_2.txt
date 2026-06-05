@@ -1,0 +1,13 @@
+F
+
+Failures:
+
+  1) Calculator#add returns the sum
+     Failure/Error: expect(calculator.add(1, 2)).to eq(3)
+
+       expected: 3
+            got: nil
+     # ./spec/calculator_spec.rb:5:in `block (3 levels) in <top (required)>'
+
+Finished in 0.01 seconds
+1 example, 1 failure

@@ -1,0 +1,19 @@
+> Task :compileJava
+> Task :spotlessJava FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':spotlessJava'.
+> The following files had format violations:
+      src/main/java/com/example/MyClass.java
+          @@ -10,3 +10,5 @@
+              public void doStuff() {
+          -        if (x) { return; }
+          +        if (x) {
+          +            return;
+          +        }
+  Step 'google-java-format' found problem in 'src/main/java/com/example/MyClass.java':
+  Failed reformatting
+
+BUILD FAILED in 8s

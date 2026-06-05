@@ -1,0 +1,5 @@
+$ flake8 src tests
+src/app.py:10:1: F401 'os' imported but unused
+src/app.py:25:80: E501 line too long (122 > 79 characters)
+tests/test_app.py:5:1: E402 module level import not at top of file
+Error: Process completed with exit code 1.

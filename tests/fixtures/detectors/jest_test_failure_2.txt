@@ -1,0 +1,10 @@
+ FAIL  __tests__/api.spec.js
+  ● API › POST /users
+
+    TypeError: Cannot read properties of undefined (reading 'id')
+
+       7 |     const response = await request(app).post('/users').send({name: 'x'});
+    >  8 |     expect(response.body.id).toBeDefined();
+
+Test Suites: 1 failed, 0 passed, 1 total
+Tests:       1 failed, 0 passed, 1 total

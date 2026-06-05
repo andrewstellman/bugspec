@@ -1,0 +1,4 @@
+============================= test session starts ==============================
+collected 1 item
+tests/test_foo.py::test_alpha FAILED
+========================= 1 failed in 0.05s ==========================

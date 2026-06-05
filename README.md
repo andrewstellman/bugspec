@@ -37,6 +37,9 @@ bugspec process examples/gson_bugs/specs/001-BUG-001.yaml
 # Pass 2 — same command. Re-running after pass 1 pushes the branch + opens the PR.
 bugspec process examples/gson_bugs/specs/001-BUG-001.yaml
 
+# Watch CI checks on the open PR (recommended after pass 2)
+bugspec check examples/gson_bugs/specs/001-BUG-001.yaml --watch
+
 # Abort and delete the local branch (logs preserved for post-mortem)
 bugspec abort examples/gson_bugs/specs/001-BUG-001.yaml
 ```
@@ -99,11 +102,57 @@ pr:
 
 The full schema, including the optional `provenance` block (for tools that emit bugspecs from their own bug-discovery runs) and the per-command stdout/stderr matchers (for when exit codes lie), is documented in [`design/bugspec_Design.md`](design/bugspec_Design.md).
 
+### Pre-test commands (v0.3.1)
+
+Most upstream projects enforce a style / format check in CI (Spotless + google-java-format, `prettier --check`, `black --check`, `cargo fmt --check`, …). When the bugspec patch doesn't match that style, pass 1 still succeeds locally — but the PR fails CI as soon as it's opened, wasting a maintainer round-trip.
+
+The optional `pre_test_command` field runs that style check BEFORE the red test, after `apply_red_patch` has applied the regression test to the working tree. If it exits nonzero, pass 1 halts with a copy-pasteable suggested fix command instead of pushing a doomed PR:
+
+```yaml
+# Top-level — applies to both red and green test runs (the same patch is
+# in the working tree during both).
+pre_test_command: "mvn -pl {module} spotless:check"
+pre_test_suggested_fix: "mvn -pl {module} spotless:apply"
+```
+
+Profile-var substitution applies: `{module}` is filled in from `vars`. When the spec doesn't set `pre_test_command`, the new `[10/15] pre_test_check` step prints `SKIPPED (no pre_test_command configured)` and pass 1 continues unchanged. v0.3.0 specs without these fields keep working — the feature is fully additive.
+
+## Working with CI failures (v0.3.1)
+
+After pass 2 opens the PR, run:
+
+```bash
+bugspec check examples/gson_bugs/specs/001-BUG-001.yaml --watch
+```
+
+This polls `gh pr checks` every 30 seconds (configurable with `--interval`), renders a live-updating table of every CI check's status via Rich's `Live`, and stops when every check reaches a terminal state (success / failure / cancelled / skipped) — or `--timeout` (default 30 min) elapses, or you hit Ctrl-C.
+
+When at least one check fails, `bugspec check` does three things:
+
+1. Fetches the failed run's log via `gh run view --log-failed`.
+2. Runs a 20-detector failure registry (Spotless, Prettier, ESLint, black, ruff, pytest, JUnit, etc.) across each failed log to identify the runner that produced the failure.
+3. Generates a self-contained markdown package at `<log_dir>/ci_fix_prompt_<iso_ts>.md` containing: the spec, the patches, the PR body, the target repo's CONTRIBUTING.md excerpt and style-enforcer config snippets, the CI status table, and one "Failure N" block per failing check with the detected runner, the violation excerpt, and a suggested fix command. Hand it to any AI coding assistant:
+
+```bash
+claude --max-turns 30 < ci_fix_prompt_2026-06-05T16-45-00Z.md
+codex run < ci_fix_prompt_2026-06-05T16-45-00Z.md
+aider --message-file ci_fix_prompt_2026-06-05T16-45-00Z.md
+# Or just `cat` it and paste into the AI's UI.
+```
+
+Run without `--watch` for a one-shot snapshot:
+
+```bash
+bugspec check examples/gson_bugs/specs/001-BUG-001.yaml
+```
+
+Exit codes: `0` if all checks succeeded, `1` if any failed (and the fix-prompt package was written), `2` if any are still pending/running.
+
 ## How the workflow runs
 
-`bugspec` v0.2.0 splits the workflow into **two passes**:
+`bugspec` splits the workflow into **two passes**:
 
-### Pass 1 (steps 1–14)
+### Pass 1 (steps 1–15)
 
 1. Validate the spec structure
 2. Check `gh` auth
@@ -114,21 +163,22 @@ The full schema, including the optional `provenance` block (for tools that emit 
 7. Create the feature branch
 8. Apply the regression-test patch
 9. Commit (the "red commit")
-10. Run the regression test — it must fail (and the "tests actually ran" regex must match)
-11. Apply the fix patch(es)
-12. Commit (the "green commit(s)")
-13. Run the regression test again — it must pass
-14. Run sanity tests against adjacent suites — they must all pass
+10. **Pre-test check** — run `spec.pre_test_command` (e.g. `mvn spotless:check`) before the red test; halt with the suggested fix on failure. *(v0.3.1, SKIPPED when not configured)*
+11. Run the regression test — it must fail (and the "tests actually ran" regex must match)
+12. Apply the fix patch(es)
+13. Commit (the "green commit(s)")
+14. Run the regression test again — it must pass
+15. Run sanity tests against adjacent suites — they must all pass
 
 Pass 1 ends with the **annotated log tree** — one row per stdout/stderr file with the verdict (`VERIFIED_RED` / `VERIFIED_GREEN` / `PASS` / `FAIL`) and the matched line printed inline. The branch stays local; nothing is pushed. The exact command to re-run for pass 2 is printed in the footer.
 
-### Pass 2 (steps 15–17)
+### Pass 2 (steps 16–18)
 
 Running `bugspec process <spec>` again after a successful pass 1 detects the on-disk `<bug_id>.outcome.yaml`, re-verifies the branch HEAD against the recorded `head_sha` (defensive against operator force-pushes between passes), then:
 
-15. Push the branch
-16. Open the PR via `gh`
-17. Update `outcome.yaml.pass2` with the PR URL
+16. Push the branch
+17. Open the PR via `gh`
+18. Update `outcome.yaml.pass2` with the PR URL — and print the post-pass-2 message pointing to `bugspec check <spec> --watch` for CI follow-up. *(v0.3.1)*
 
 No prompts. The act of re-running the command IS the approval.
 
@@ -261,6 +311,7 @@ Test output streams to per-step log files under `<spec-dir>/logs/<bug_id>/` rega
 - `abort <spec>` — Delete the local branch and mark outcome `ABORTED`. Logs preserved.
 - `validate <spec>` — Validate spec schema + artifact file existence (no side effects).
 - `show <spec>` — Print the parsed spec without executing.
+- `check <spec>` — Query `gh pr checks` for the open PR. Flags: `--watch`, `--interval`, `--timeout`. Writes a fix-prompt markdown package when any check fails. *(v0.3.1)*
 
 ## Design
 

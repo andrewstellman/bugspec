@@ -1,0 +1,9 @@
+[INFO] --- maven-checkstyle-plugin:3.1.1:check (default) @ myapp ---
+[INFO] Starting audit...
+[ERROR] src/main/java/com/example/Foo.java:42:5: Method length is 88 lines (max allowed is 80). [MethodLength]
+[ERROR] src/main/java/com/example/Foo.java:88:1: Line is longer than 100 characters (found 121). [LineLength]
+[ERROR] src/main/java/com/example/Bar.java:15:8: Unused import - java.util.HashMap. [UnusedImports]
+Audit done.
+[INFO] There are 3 Checkstyle errors.
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-checkstyle-plugin:3.1.1:check (default): You have 3 Checkstyle violations.
+[INFO] BUILD FAILURE

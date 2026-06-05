@@ -379,7 +379,7 @@ def test_process_spec_force_wipes_and_runs_pass1(
                 "bug_id": spec.bug_id,
                 "pass1": {
                     "status": "PASS1_FAILED",
-                    "halt_step": "10.red_test",
+                    "halt_step": "11.red_test",
                     "halt_reason": "red passed unexpectedly",
                     "branch": spec.branch,
                     "head_sha": None,

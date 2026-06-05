@@ -49,9 +49,10 @@ def _dots(name_len: int) -> str:
 class Progress:
     """Terminal step-marker output.
 
-    `total_steps` defaults to 17, matching the per-step workflow in
-    `workflow.process_spec`. The class is deliberately stateful only in
-    the small ways needed for tick-line redraws — every public method
+    `total_steps` defaults to 15 (pass-1 step count for v0.3.1 with
+    `pre_test_check` inserted between `commit_red` and `red_test`).
+    Pass 2 uses `total_steps=18`. The class is deliberately stateful only
+    in the small ways needed for tick-line redraws — every public method
     short-circuits to no-op when `quiet=True` (with the exception of
     `spec_complete` / `batch_summary`, which still emit a final outcome
     line so CI logs aren't empty).
@@ -62,7 +63,7 @@ class Progress:
         console: Console | None = None,
         *,
         quiet: bool = False,
-        total_steps: int = 14,
+        total_steps: int = 15,
     ) -> None:
         self.console = console or Console()
         self.quiet = quiet
@@ -421,6 +422,148 @@ class Progress:
         self.console.print(
             f"To re-attempt, run: bugspec process {spec_path}", highlight=False
         )
+
+    # --- v0.3.1 pre_test_check + post-pass-2 banners -----------------------
+
+    def pre_test_check_failed(
+        self,
+        *,
+        command: str,
+        exit_code: int | str,
+        log_path: str,
+        suggested_fix: str,
+        spec_path: pathlib.Path | str | None = None,
+    ) -> None:
+        """Print the pre_test_check FAILURE block.
+
+        Closes the dotted step marker with `FAILED (exit=N)` and emits a
+        multi-line explanation including the failing command, the path to
+        the captured log, the operator-supplied `suggested_fix`, and the
+        canonical abort+re-run command sequence. Always emits even in
+        quiet mode — operators need to see how to recover.
+        """
+        prefix = "]" if self._tick_emitted else ""
+        self.console.print(
+            f"{prefix} [red]FAILED[/red] (exit={exit_code})",
+            highlight=False,
+        )
+        self._tick_emitted = False
+        self.console.print()
+        self.console.print(
+            "  Pre-test check failed.", highlight=False
+        )
+        self.console.print(f"  Command: {command}", highlight=False)
+        self.console.print(f"  Log: {log_path}", highlight=False)
+        self.console.print()
+        self.console.print("  Suggested fix:", highlight=False)
+        self.console.print(f"     {suggested_fix}", highlight=False)
+        self.console.print()
+        if spec_path is not None:
+            self.console.print(
+                "  After running the suggested fix, abort + re-run pass 1:",
+                highlight=False,
+            )
+            self.console.print(
+                f"     bugspec abort {spec_path}", highlight=False
+            )
+            self.console.print(
+                f"     bugspec process {spec_path}", highlight=False
+            )
+            self.console.print()
+        self.console.print(
+            "  Or update the patch source so it's compliant from the start.",
+            highlight=False,
+        )
+
+    def pre_test_check_ok(self, exit_code: int = 0) -> None:
+        """Print the pre_test_check OK status.
+
+        Thin wrapper over `step_ok` — exposed as a named method so callers
+        and tests can target the v0.3.1 banner explicitly.
+        """
+        self.step_ok(f"exit={exit_code}")
+
+    def pre_test_check_skipped(self) -> None:
+        """Print the pre_test_check SKIPPED status.
+
+        Used when `pre_test_command` is absent from the spec.
+        """
+        self.step_skipped("no pre_test_command configured")
+
+    def post_pass2_ci_check_message(
+        self,
+        *,
+        target_owner: str,
+        target_repo: str,
+        spec_path: pathlib.Path | str,
+    ) -> None:
+        """Print the post-pass-2 CI-check explainer block.
+
+        Emits exactly the v0.3.1 banner shown in instruction 199's
+        "Post-pass-2 message" section. `spec_path` is printed verbatim
+        (no normalization) so the operator can copy-paste the suggested
+        `bugspec check ... --watch` command.
+        """
+        if self.quiet:
+            return
+        bar = "=" * 77
+        self.console.print()
+        self.console.print(bar, highlight=False)
+        self.console.print()
+        self.console.print(
+            "Most upstream projects run CI checks on pull requests — "
+            "style/format checks,", highlight=False,
+        )
+        self.console.print(
+            "build matrix tests, linters, security scans. "
+            f"For {target_owner}/{target_repo},",
+            highlight=False,
+        )
+        self.console.print(
+            "typical CI runtime is a few minutes.", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            "To watch CI status as it runs (recommended):", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            f"   bugspec check {spec_path} --watch", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            "To check status once without watching:", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            f"   bugspec check {spec_path}", highlight=False
+        )
+        self.console.print()
+        self.console.print(
+            "If any check fails, bugspec check generates a self-contained "
+            "fix-prompt package",
+            highlight=False,
+        )
+        self.console.print(
+            "you can hand to Claude Code, Cursor, Codex, Aider, or any other "
+            "AI assistant.",
+            highlight=False,
+        )
+        self.console.print(
+            "The package includes the spec, the patches, the PR body, the "
+            "target repo's",
+            highlight=False,
+        )
+        self.console.print(
+            "contributing/style conventions, the CI failure logs, and "
+            "detected failure",
+            highlight=False,
+        )
+        self.console.print(
+            "patterns with suggested fix commands.", highlight=False
+        )
+        self.console.print()
+        self.console.print(bar, highlight=False)
 
     # --- Dry-run support -----------------------------------------------------
 

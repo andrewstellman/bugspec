@@ -150,15 +150,15 @@ def test_render_tree_includes_matched_line(
 ) -> None:
     log_dir = tmp_path / "logs"
     _make_log(
-        log_dir / "step10.red-test.stdout.log",
+        log_dir / "step11.red-test.stdout.log",
         "line1\nline2\n[ERROR] Tests run: 1, Failures: 1, Errors: 0\n",
     )
-    _make_log(log_dir / "step10.red-test.stderr.log", "")
+    _make_log(log_dir / "step11.red-test.stderr.log", "")
     _make_log(
-        log_dir / "step13.green-test.stdout.log",
+        log_dir / "step14.green-test.stdout.log",
         "line1\n[INFO] Tests run: 1, Failures: 0, Errors: 0\n",
     )
-    _make_log(log_dir / "step13.green-test.stderr.log", "")
+    _make_log(log_dir / "step14.green-test.stderr.log", "")
 
     wr = WorkflowResult(
         bug_id="BUG-T", status="SHIPPED",
@@ -171,7 +171,7 @@ def test_render_tree_includes_matched_line(
     console = Console(file=buf, force_terminal=False, width=200)
     render_annotated_tree(spec, wr, log_dir, console=console)
     output = buf.getvalue()
-    assert "step10.red-test.stdout.log" in output
+    assert "step11.red-test.stdout.log" in output
     assert "VERIFIED_RED" in output
     assert "matched on line 3" in output
     assert "VERIFIED_GREEN" in output
@@ -182,10 +182,10 @@ def test_render_tree_shows_empty_stderr_marker(
     spec, tmp_path: pathlib.Path
 ) -> None:
     log_dir = tmp_path / "logs"
-    _make_log(log_dir / "step10.red-test.stdout.log", "x\n")
-    _make_log(log_dir / "step10.red-test.stderr.log", "")
-    _make_log(log_dir / "step13.green-test.stdout.log", "Tests run: 1\n")
-    _make_log(log_dir / "step13.green-test.stderr.log", "")
+    _make_log(log_dir / "step11.red-test.stdout.log", "x\n")
+    _make_log(log_dir / "step11.red-test.stderr.log", "")
+    _make_log(log_dir / "step14.green-test.stdout.log", "Tests run: 1\n")
+    _make_log(log_dir / "step14.green-test.stderr.log", "")
 
     wr = WorkflowResult(
         bug_id="BUG-T", status="SHIPPED",
@@ -233,14 +233,14 @@ def test_render_tree_sanity_pass_and_fail(
     # Pre-create stdout files; stderr left non-empty for one, empty for other.
     for i in range(2):
         (log_dir).mkdir(parents=True, exist_ok=True)
-        (log_dir / f"step14.sanity-{i}.stdout.log").write_text("Tests run: 1\n")
-        (log_dir / f"step10.red-test.stdout.log").write_text("Tests run: 1, Failures: 1\n")
-        (log_dir / "step13.green-test.stdout.log").write_text("Tests run: 1\n")
-        (log_dir / "step10.red-test.stderr.log").write_text("")
-        (log_dir / "step13.green-test.stderr.log").write_text("")
+        (log_dir / f"step15.sanity-{i}.stdout.log").write_text("Tests run: 1\n")
+        (log_dir / f"step11.red-test.stdout.log").write_text("Tests run: 1, Failures: 1\n")
+        (log_dir / "step14.green-test.stdout.log").write_text("Tests run: 1\n")
+        (log_dir / "step11.red-test.stderr.log").write_text("")
+        (log_dir / "step14.green-test.stderr.log").write_text("")
     # Sanity 0 has empty stderr; sanity 1 has non-empty stderr.
-    (log_dir / "step14.sanity-0.stderr.log").write_text("")
-    (log_dir / "step14.sanity-1.stderr.log").write_text("non-empty diagnostic")
+    (log_dir / "step15.sanity-0.stderr.log").write_text("")
+    (log_dir / "step15.sanity-1.stderr.log").write_text("non-empty diagnostic")
 
     pass_tv = VerificationResult(
         command="x", exit_code=0, duration_seconds=0.1,
@@ -270,4 +270,4 @@ def test_render_tree_sanity_pass_and_fail(
     assert "PASS" in out
     assert "FAIL" in out
     # The non-empty stderr branch printed the filename without "(empty)".
-    assert "step14.sanity-1.stderr.log" in out
+    assert "step15.sanity-1.stderr.log" in out

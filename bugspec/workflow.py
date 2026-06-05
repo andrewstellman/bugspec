@@ -1,8 +1,14 @@
 """Per-step workflow orchestration — v0.2.0 two-pass model.
 
-The v0.1.0 17-step linear workflow is split into:
+v0.3.1 update: pass 1 is now 15 steps (was 14) and pass 2 is now 18 total
+(was 17). The new step 10 — `pre_test_check` — runs after `commit_red` and
+before `red_test`. It executes `spec.pre_test_command` (a style/format
+check the upstream CI enforces, e.g. `mvn -pl gson spotless:check`) and
+halts pass 1 with a copy-pasteable `pre_test_suggested_fix` message if
+the check fails. When the spec doesn't set `pre_test_command`, step 10
+prints SKIPPED and pass 1 continues.
 
-  Pass 1 (steps 1-14):
+  Pass 1 (steps 1-15):
     1. Validate spec
     2. Auth check
     3. Dirty-tree check
@@ -12,16 +18,17 @@ The v0.1.0 17-step linear workflow is split into:
     7. Create branch
     8. Apply red patch
     9. Commit red
-    10. Run red test
-    11. Apply green patches
-    12. Commit greens
-    13. Run green test
-    14. Run sanity tests
+    10. Pre-test check         ← NEW in v0.3.1
+    11. Run red test
+    12. Apply green patches
+    13. Commit greens
+    14. Run green test
+    15. Run sanity tests
 
-  Pass 2 (steps 15-17):
-    15. Push branch
-    16. Open PR
-    17. Record outcome
+  Pass 2 (steps 16-18):
+    16. Push branch
+    17. Open PR
+    18. Record outcome
 
 State dispatch lives in `detect_state` + `process_spec`. The five states:
 
@@ -238,10 +245,14 @@ def _run_pass1(
     no_fork: bool = False,
     gh_host: str = "github.com",
     progress: Progress | None = None,
+    spec_path: pathlib.Path | None = None,
 ) -> WorkflowResult:
-    """Run pass 1 (steps 1-14) of the v0.2.0 workflow on `spec`."""
+    """Run pass 1 (steps 1-15) of the v0.3.1 workflow on `spec`."""
     if progress is None:
-        progress = Progress(total_steps=14)
+        progress = Progress(total_steps=15)
+    # v0.3.1: ensure caller-supplied Progress instances reflect the new
+    # 15-step pass-1 total (callers from v0.3.0 will pass total_steps=14).
+    progress.total_steps = 15
     target = (
         f"{spec.upstream.owner}/{spec.upstream.repo}:"
         f"{spec.upstream.base_branch}  "
@@ -691,31 +702,116 @@ def _run_pass1(
             progress.step_ok(red_sha)
             result.steps_executed.append(_record("9.commit_red", t0))
 
-        # --- Step 10: Run red test ------------------------------------------
+        # --- Step 10: Pre-test check (v0.3.1) ------------------------------
+        # Runs the spec's `pre_test_command` (e.g. `mvn -pl gson
+        # spotless:check`) before the red test. Catches style/format
+        # violations that the target repo's upstream CI would otherwise
+        # surface only after the PR is open. When `pre_test_command` is
+        # absent, this step is a no-op skip.
         t0 = time.monotonic()
+        pre_test_cmd = spec.effective_pre_test_command()
         if dry_run:
-            progress.dry_run_step(10, "red_test", spec.red_test.command)
+            descriptor = (
+                pre_test_cmd
+                if pre_test_cmd
+                else "no pre_test_command configured (SKIPPED)"
+            )
+            progress.dry_run_step(10, "pre_test_check", descriptor)
+            result.steps_executed.append(
+                _dry_run_step("10.pre_test_check", t0, descriptor)
+            )
+        elif pre_test_cmd is None:
+            progress.step_start(10, "pre_test_check")
+            progress.step_skipped("no pre_test_command configured")
             result.steps_executed.append(
                 _record(
-                    "10.red_test",
+                    "10.pre_test_check",
+                    t0,
+                    skipped=True,
+                    halt_reason="no pre_test_command configured",
+                )
+            )
+        else:
+            progress.step_start(10, "pre_test_check")
+            with progress_ticker(progress):
+                try:
+                    pre_result = runner.run(
+                        ["/bin/sh", "-c", pre_test_cmd],
+                        cwd=str(clone_dir),
+                        log_basename="step10.pre-test-check",
+                        timeout_seconds=spec.red_test.timeout_seconds,
+                    )
+                except Exception as pre_exc:  # subprocess error / timeout
+                    pre_result = None
+                    pre_exc_msg = f"{type(pre_exc).__name__}: {pre_exc}"
+            if pre_result is not None and pre_result.exit_code == 0:
+                progress.step_ok(f"exit={pre_result.exit_code}")
+                result.steps_executed.append(
+                    _record("10.pre_test_check", t0)
+                )
+            else:
+                log_path = str(
+                    runner.log_dir / "step10.pre-test-check.stdout.log"
+                )
+                suggested_fix = (
+                    spec.effective_pre_test_suggested_fix()
+                    or "(no suggested_fix configured)"
+                )
+                if pre_result is None:
+                    exit_code: int | str = "?"
+                    fail_summary = (
+                        f"pre_test_check failed ({pre_exc_msg})"
+                    )
+                else:
+                    exit_code = pre_result.exit_code
+                    fail_summary = (
+                        f"pre_test_check failed (exit={exit_code})"
+                    )
+                progress.pre_test_check_failed(
+                    command=pre_test_cmd,
+                    exit_code=exit_code,
+                    log_path=log_path,
+                    suggested_fix=suggested_fix,
+                    spec_path=spec_path,
+                )
+                result.steps_executed.append(
+                    _record(
+                        "10.pre_test_check",
+                        t0,
+                        halted=True,
+                        halt_reason=fail_summary,
+                    )
+                )
+                result.status = "FAILED"
+                result.error = fail_summary
+                result.ended_at = _now_iso()
+                return result
+
+        # --- Step 11: Run red test ------------------------------------------
+        t0 = time.monotonic()
+        if dry_run:
+            progress.dry_run_step(11, "red_test", spec.red_test.command)
+            result.steps_executed.append(
+                _record(
+                    "11.red_test",
                     t0,
                     skipped=True,
                     halt_reason="dry-run",
                 )
             )
         else:
-            progress.step_start(10, "red_test")
+            progress.step_start(11, "red_test")
             with progress_ticker(progress):
                 red_tv = test_runners.run_test(
                     runner,
                     spec.red_test,
                     cwd=str(clone_dir),
-                    log_basename="step10.red-test",
+                    log_basename="step11.red-test",
                 )
             result.test_results["red"] = red_tv
             if not red_tv.passed:
                 log_path = str(
-                    runner.log_dir / "step10.red-test.stdout.log"
+                    runner.log_dir / "step11.red-test.stdout.log"
                 )
                 progress.step_fail(
                     f"red test verification failed "
@@ -725,7 +821,7 @@ def _run_pass1(
                 )
                 result.steps_executed.append(
                     _record(
-                        "10.red_test",
+                        "11.red_test",
                         t0,
                         halted=True,
                         halt_reason=(
@@ -740,42 +836,42 @@ def _run_pass1(
                 result.ended_at = _now_iso()
                 return result
             progress.step_ok(f"exit={red_tv.exit_code}")
-            result.steps_executed.append(_record("10.red_test", t0))
+            result.steps_executed.append(_record("11.red_test", t0))
 
-        # --- Step 11: Apply green patches -----------------------------------
-        # --- Step 12: Commit greens -----------------------------------------
+        # --- Step 12: Apply green patches -----------------------------------
+        # --- Step 13: Commit greens -----------------------------------------
         if dry_run:
             for i, gp in enumerate(spec.artifacts.green_patches):
                 t0 = time.monotonic()
                 msg0 = spec.green_commits[i].message.splitlines()[0]
                 progress.dry_run_step(
-                    11,
+                    12,
                     f"apply_green_patch[{i}]",
                     f"git apply --3way {gp}",
                 )
                 result.steps_executed.append(
                     _dry_run_step(
-                        f"11.apply_green_patch[{i}]",
+                        f"12.apply_green_patch[{i}]",
                         t0,
                         f"git apply --3way {gp}",
                     )
                 )
                 t0 = time.monotonic()
                 progress.dry_run_step(
-                    12,
+                    13,
                     f"commit_green[{i}]",
                     f"git commit -m '{msg0}'",
                 )
                 result.steps_executed.append(
                     _dry_run_step(
-                        f"12.commit_green[{i}]",
+                        f"13.commit_green[{i}]",
                         t0,
                         f"git commit -m '{msg0}'",
                     )
                 )
         else:
             t0 = time.monotonic()
-            progress.step_start(11, "apply_green_patches")
+            progress.step_start(12, "apply_green_patches")
             for i, (gp, gc) in enumerate(
                 zip(spec.artifacts.green_patches, spec.green_commits)
             ):
@@ -783,66 +879,66 @@ def _run_pass1(
                     runner,
                     str(clone_dir),
                     str(gp),
-                    log_basename=f"step11.git-apply-green-{i}",
+                    log_basename=f"step12.git-apply-green-{i}",
                 )
                 files = git_ops.diff_name_only(
                     runner,
                     str(clone_dir),
-                    log_basename=f"step12.git-diff-{i}",
+                    log_basename=f"step13.git-diff-{i}",
                 )
                 if files:
                     git_ops.add(
                         runner, str(clone_dir), files,
-                        log_basename=f"step12.git-add-{i}",
+                        log_basename=f"step13.git-add-{i}",
                     )
                 git_ops.commit(
                     runner,
                     str(clone_dir),
                     gc.message,
-                    log_basename=f"step12.git-commit-green-{i}",
+                    log_basename=f"step13.git-commit-green-{i}",
                 )
                 green_sha = git_ops.rev_parse_short(
                     runner, str(clone_dir), "HEAD",
-                    log_basename=f"step12.git-rev-parse-{i}",
+                    log_basename=f"step13.git-rev-parse-{i}",
                 )
                 result.green_commit_shas.append(green_sha)
             progress.step_ok(
                 f"{len(result.green_commit_shas)} applied"
             )
             result.steps_executed.append(
-                _record("11.apply_green_patches", t0)
+                _record("12.apply_green_patches", t0)
             )
 
             t0 = time.monotonic()
-            progress.step_start(12, "commit_green")
+            progress.step_start(13, "commit_green")
             progress.step_ok(", ".join(result.green_commit_shas))
-            result.steps_executed.append(_record("12.commit_green", t0))
+            result.steps_executed.append(_record("13.commit_green", t0))
 
-        # --- Step 13: Run green test ----------------------------------------
+        # --- Step 14: Run green test ----------------------------------------
         t0 = time.monotonic()
         if dry_run:
-            progress.dry_run_step(13, "green_test", spec.green_test.command)
+            progress.dry_run_step(14, "green_test", spec.green_test.command)
             result.steps_executed.append(
                 _record(
-                    "13.green_test",
+                    "14.green_test",
                     t0,
                     skipped=True,
                     halt_reason="dry-run",
                 )
             )
         else:
-            progress.step_start(13, "green_test")
+            progress.step_start(14, "green_test")
             with progress_ticker(progress):
                 green_tv = test_runners.run_test(
                     runner,
                     spec.green_test,
                     cwd=str(clone_dir),
-                    log_basename="step13.green-test",
+                    log_basename="step14.green-test",
                 )
             result.test_results["green"] = green_tv
             if not green_tv.passed:
                 log_path = str(
-                    runner.log_dir / "step13.green-test.stdout.log"
+                    runner.log_dir / "step14.green-test.stdout.log"
                 )
                 progress.step_fail(
                     f"green test verification failed "
@@ -851,7 +947,7 @@ def _run_pass1(
                 )
                 result.steps_executed.append(
                     _record(
-                        "13.green_test",
+                        "14.green_test",
                         t0,
                         halted=True,
                         halt_reason=(
@@ -865,20 +961,20 @@ def _run_pass1(
                 result.ended_at = _now_iso()
                 return result
             progress.step_ok(f"exit={green_tv.exit_code}")
-            result.steps_executed.append(_record("13.green_test", t0))
+            result.steps_executed.append(_record("14.green_test", t0))
 
-        # --- Step 14: Run sanity tests --------------------------------------
+        # --- Step 15: Run sanity tests --------------------------------------
         t0 = time.monotonic()
         result.test_results["sanity"] = []
         if dry_run:
             progress.dry_run_step(
-                14,
+                15,
                 "sanity_tests",
                 f"{len(spec.sanity_tests)} sanity test(s)",
             )
             result.steps_executed.append(
                 _record(
-                    "14.sanity_tests",
+                    "15.sanity_tests",
                     t0,
                     skipped=True,
                     halt_reason="dry-run",
@@ -886,7 +982,7 @@ def _run_pass1(
             )
         else:
             progress.step_start(
-                14,
+                15,
                 "sanity_tests",
                 detail=f"{len(spec.sanity_tests)} test(s)",
             )
@@ -897,13 +993,13 @@ def _run_pass1(
                         runner,
                         st,
                         cwd=str(clone_dir),
-                        log_basename=f"step14.sanity-{i}",
+                        log_basename=f"step15.sanity-{i}",
                     )
                     result.test_results["sanity"].append(stv)
                     if not stv.passed:
                         log_path = str(
                             runner.log_dir
-                            / f"step14.sanity-{i}.stdout.log"
+                            / f"step15.sanity-{i}.stdout.log"
                         )
                         progress.step_fail(
                             f"sanity test '{st.name}' failed",
@@ -911,7 +1007,7 @@ def _run_pass1(
                         )
                         result.steps_executed.append(
                             _record(
-                                "14.sanity_tests",
+                                "15.sanity_tests",
                                 t0,
                                 halted=True,
                                 halt_reason=(
@@ -931,7 +1027,7 @@ def _run_pass1(
             progress.step_ok(
                 f"{len(spec.sanity_tests)} passed"
             )
-            result.steps_executed.append(_record("14.sanity_tests", t0))
+            result.steps_executed.append(_record("15.sanity_tests", t0))
 
         # End of pass 1 — mark SHIPPED if real run, SKIPPED if dry-run.
         result.status = "SHIPPED" if not dry_run else "SKIPPED"
@@ -957,15 +1053,18 @@ def _run_pass2(
     gh_host: str = "github.com",
     progress: Progress | None = None,
 ) -> WorkflowResult:
-    """Run pass 2 (steps 15-17): push branch + open PR + record outcome.
+    """Run pass 2 (steps 16-18): push branch + open PR + record outcome.
 
     Re-verifies `pass1.head_sha` against the live branch HEAD before
     pushing, to detect mid-pass branch mutation by the operator.
+
+    v0.3.1: step numbers shifted by one (15→16, 16→17, 17→18) to make
+    room for the new pre_test_check step in pass 1.
     """
     if progress is None:
-        progress = Progress(total_steps=17)
-    # Pass 2 uses total_steps=17 so step numbers 15-17 read correctly.
-    progress.total_steps = 17
+        progress = Progress(total_steps=18)
+    # Pass 2 uses total_steps=18 so step numbers 16-18 read correctly.
+    progress.total_steps = 18
 
     target = (
         f"{spec.upstream.owner}/{spec.upstream.repo}:"
@@ -997,7 +1096,7 @@ def _run_pass2(
                 runner,
                 str(clone_dir),
                 f"refs/heads/{spec.branch}",
-                log_basename="step15.verify-head",
+                log_basename="step16.verify-head",
             )
         except Exception as exc:
             result.status = "FAILED"
@@ -1018,39 +1117,39 @@ def _run_pass2(
             return result
 
     try:
-        # --- Step 15: Push branch ------------------------------------------
+        # --- Step 16: Push branch ------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
-                15,
+                16,
                 "push_branch",
                 f"git -C {clone_dir} push -u origin {spec.branch}",
             )
             result.steps_executed.append(
                 _dry_run_step(
-                    "15.push_branch",
+                    "16.push_branch",
                     t0,
                     f"git -C {clone_dir} push -u origin {spec.branch}",
                 )
             )
         else:
-            progress.step_start(15, "push_branch")
+            progress.step_start(16, "push_branch")
             git_ops.push(
                 runner,
                 str(clone_dir),
                 "origin",
                 spec.branch,
                 set_upstream=True,
-                log_basename="step15.git-push-branch",
+                log_basename="step16.git-push-branch",
             )
             progress.step_ok(spec.branch)
-            result.steps_executed.append(_record("15.push_branch", t0))
+            result.steps_executed.append(_record("16.push_branch", t0))
 
-        # --- Step 16: Open PR ----------------------------------------------
+        # --- Step 17: Open PR ----------------------------------------------
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
-                16,
+                17,
                 "open_pr",
                 (
                     f"gh pr create --repo {spec.upstream.owner}/"
@@ -1061,7 +1160,7 @@ def _run_pass2(
             )
             result.steps_executed.append(
                 _dry_run_step(
-                    "16.open_pr",
+                    "17.open_pr",
                     t0,
                     (
                         f"gh pr create --repo {spec.upstream.owner}/"
@@ -1073,7 +1172,7 @@ def _run_pass2(
                 )
             )
         else:
-            progress.step_start(16, "open_pr")
+            progress.step_start(17, "open_pr")
             pr_info = gh_ops.pr_create(
                 runner,
                 spec.upstream.owner,
@@ -1086,7 +1185,7 @@ def _run_pass2(
                 draft=spec.pr.draft,
                 labels=spec.pr.labels,
                 host=gh_host,
-                log_basename="step16.gh-pr-create",
+                log_basename="step17.gh-pr-create",
             )
             result.pr = {
                 "url": pr_info["url"],
@@ -1095,27 +1194,27 @@ def _run_pass2(
                 "created_at": _now_iso(),
             }
             progress.step_ok(pr_info["url"])
-            result.steps_executed.append(_record("16.open_pr", t0))
+            result.steps_executed.append(_record("17.open_pr", t0))
 
-        # --- Step 17: Record outcome ---------------------------------------
+        # --- Step 18: Record outcome ---------------------------------------
         # The actual write happens in the CLI after this returns; the step
-        # marker prints here so the operator sees the 17/17.
+        # marker prints here so the operator sees the 18/18.
         t0 = time.monotonic()
         if dry_run:
             progress.dry_run_step(
-                17, "record_outcome", "update outcome.yaml.pass2"
+                18, "record_outcome", "update outcome.yaml.pass2"
             )
             result.steps_executed.append(
                 _dry_run_step(
-                    "17.record_outcome",
+                    "18.record_outcome",
                     t0,
                     "update outcome.yaml.pass2",
                 )
             )
         else:
-            progress.step_start(17, "record_outcome")
+            progress.step_start(18, "record_outcome")
             progress.step_ok()
-            result.steps_executed.append(_record("17.record_outcome", t0))
+            result.steps_executed.append(_record("18.record_outcome", t0))
 
         result.status = "SHIPPED" if not dry_run else "SKIPPED"
         result.ended_at = _now_iso()
@@ -1193,7 +1292,7 @@ def abort_spec(
     integrate with the existing exit-code wiring.
     """
     if progress is None:
-        progress = Progress(total_steps=14)
+        progress = Progress(total_steps=15)
     target = (
         f"{spec.upstream.owner}/{spec.upstream.repo}:"
         f"{spec.upstream.base_branch}  "
@@ -1360,6 +1459,7 @@ def process_spec(
             no_fork=no_fork,
             gh_host=gh_host,
             progress=progress,
+            spec_path=spec_path,
         )
         return ("FRESH", result, None)
 
@@ -1378,6 +1478,7 @@ def process_spec(
             no_fork=no_fork,
             gh_host=gh_host,
             progress=progress,
+            spec_path=spec_path,
         )
         return (state, result, outcome_data)
 

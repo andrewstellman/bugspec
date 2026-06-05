@@ -1,0 +1,14 @@
+[INFO] Running com.example.OrderServiceTest
+[INFO] Tests run: 5, Failures: 2, Errors: 0, Skipped: 0
+[INFO] Running com.example.PaymentTest
+[ERROR] Tests run: 3, Failures: 0, Errors: 1, Skipped: 0
+
+[ERROR] Failures:
+[ERROR]   com.example.OrderServiceTest.testCancelOrder:88 expected:<CANCELLED> but was:<PENDING>
+[ERROR]   com.example.OrderServiceTest.testRefund:102 NullPointer
+
+[ERROR] Errors:
+[ERROR]   com.example.PaymentTest.testStripe:55 Stripe error: invalid card
+
+[ERROR] Tests run: 8, Failures: 2, Errors: 1, Skipped: 0
+[INFO] BUILD FAILURE

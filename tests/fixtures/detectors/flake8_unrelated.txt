@@ -1,0 +1,4 @@
+> Task :spotlessJava FAILED
+The following files had format violations:
+  src/main/java/com/example/MyClass.java
+  Step 'google-java-format' found problem in 'src/main/java/com/example/MyClass.java'

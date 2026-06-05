@@ -50,7 +50,7 @@ def test_version_flag() -> None:
     r = runner.invoke(cli, ["--version"])
     assert r.exit_code == 0
     assert "bugspec" in r.output
-    assert "0.3.0" in r.output
+    assert "0.3.1" in r.output
 
 
 def test_help_shows_only_v020_subcommands() -> None:
@@ -185,7 +185,7 @@ def test_process_dry_run_prints_14_step_markers(
     r = runner.invoke(cli, ["process", str(valid_spec_path), "--dry-run"])
     assert r.exit_code == 0, r.output
     assert "BUG-CLI" in r.output
-    assert "[1/14]" in r.output
+    assert "[1/15]" in r.output
     assert "validate_spec" in r.output
 
 
@@ -197,7 +197,7 @@ def test_process_dry_run_emits_annotated_tree(
     r = runner.invoke(cli, ["process", str(valid_spec_path), "--dry-run"])
     assert r.exit_code == 0, r.output
     assert "Logs saved to" in r.output
-    assert "step10.red-test.stdout.log" in r.output
+    assert "step11.red-test.stdout.log" in r.output
     assert "To push the branch and open the PR" in r.output
 
 
@@ -232,7 +232,7 @@ def test_process_dir_dry_run_writes_batch_outcome(
     batch_outcome = two_spec_batch_dir / "batch_outcome.yaml"
     assert batch_outcome.exists()
     data = yaml.safe_load(batch_outcome.read_text())
-    assert data["tool_version"] == "0.3.0"
+    assert data["tool_version"] == "0.3.1"
     assert data["total"] == 2
     assert len(data["specs"]) == 2
     bug_ids = {r["bug_id"] for r in data["specs"]}

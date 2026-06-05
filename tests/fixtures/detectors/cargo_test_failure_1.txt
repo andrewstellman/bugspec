@@ -1,0 +1,27 @@
+$ cargo test
+   Compiling myapp v0.1.0
+    Finished test [unoptimized + debuginfo] target(s) in 1.23s
+     Running unittests src/lib.rs
+
+running 4 tests
+test parser::tests::parses_int ... ok
+test parser::tests::parses_string ... FAILED
+test parser::tests::handles_eof ... FAILED
+test parser::tests::parses_keyword ... ok
+
+failures:
+
+---- parser::tests::parses_string stdout ----
+thread 'parser::tests::parses_string' panicked at 'assertion failed: `(left == right)`
+  left: `Some("foo")`,
+ right: `Some("bar")`'
+
+---- parser::tests::handles_eof stdout ----
+thread 'parser::tests::handles_eof' panicked at 'index out of bounds'
+
+failures:
+    parser::tests::handles_eof
+    parser::tests::parses_string
+
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out
+error: test failed, to rerun pass `--lib`

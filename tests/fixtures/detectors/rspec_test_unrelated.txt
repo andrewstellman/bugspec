@@ -1,0 +1,9 @@
+running 1 test
+test add ... FAILED
+
+failures:
+
+---- add stdout ----
+thread 'add' panicked
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored

@@ -1,0 +1,4 @@
+$ flake8 .
+./models/user.py:1:1: F401 'typing.Optional' imported but unused
+./models/user.py:42:5: W503 line break before binary operator
+./views/post.py:18:5: E711 comparison to None should be 'if cond is None:'

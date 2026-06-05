@@ -1,0 +1,9 @@
+Test execution started
+[FAIL] MyApp.Tests.PaymentTests.ChargeCard_InvalidCard_ReturnsError
+   Expected: <Error>
+   Actual:   <Success>
+   at MyApp.Tests.PaymentTests.ChargeCard_InvalidCard_ReturnsError() in PaymentTests.cs:line 42
+
+Tests Failed: 1
+Tests Passed: 8
+Failed!

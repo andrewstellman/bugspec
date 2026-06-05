@@ -1,0 +1,14 @@
+> Task :checkstyleMain
+[ant:checkstyle] [ERROR] src/main/java/Hello.java:7:3: Missing a Javadoc comment. [JavadocMethod]
+[ant:checkstyle] [ERROR] src/main/java/Hello.java:12:1: 'method def' child has incorrect indentation level 2, expected level should be 4. [Indentation]
+:checkstyleMain FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':checkstyleMain'.
+> Checkstyle rule violations were found. See the report at: build/reports/checkstyle/main.html
+  Checkstyle files with violations: 1
+  Checkstyle violations by severity: [error:2]
+
+BUILD FAILED

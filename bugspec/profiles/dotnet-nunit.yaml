@@ -28,3 +28,10 @@ defaults:
     expected_exit: zero
     expected_stdout_match_regex: "Passed!|Tests Passed:\\s+[1-9]"
     timeout_seconds: 1800
+  pre_test:
+    # No default — set per-spec since formatter choice is per-project, not
+    # per-language. Conventional values look like:
+    #   pre_test_command: "<runner> <check goal>"
+    #   pre_test_suggested_fix: "<runner> <apply/fix goal>"
+    command: null
+    suggested_fix: null

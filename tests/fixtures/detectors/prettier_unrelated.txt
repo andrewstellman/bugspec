@@ -1,0 +1,3 @@
+$ black --check src/
+would reformat src/foo.py
+Oh no! 1 file would be reformatted.
