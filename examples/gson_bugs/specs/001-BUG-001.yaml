@@ -16,7 +16,7 @@ title: "JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter"
 profile: maven
 vars:
   module: gson
-  test_class: Bug001RegressionTest
+  test_class: JsonTreeWriterFiniteBigDecimalTest
 
 # v0.3.1: pre-test gate. gson's CI runs `mvn verify` which includes
 # `spotless:check` against google-java-format. Run that locally BEFORE
@@ -84,7 +84,7 @@ green_commits:
       two writer surfaces agree.
 
       Existing tests (ToNumberPolicyTest, JsonTreeWriterTest, etc.) continue
-      to pass; the new Bug001RegressionTest now passes.
+      to pass; the new JsonTreeWriterFiniteBigDecimalTest now passes.
 
 # Required: test verification. With `profile: maven`, the command + expected
 # exit + tests-ran regex + timeout are all filled in from the profile's

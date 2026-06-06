@@ -14,7 +14,7 @@ title: "MapTypeAdapterFactory rejects duplicate keys on write (mirror of #3006 r
 profile: maven
 vars:
   module: gson
-  test_class: Bug002RegressionTest
+  test_class: MapTypeAdapterDuplicateKeyTest
 
 # v0.3.1: pre-test gate. gson's CI runs `mvn verify` which includes
 # `spotless:check` against google-java-format. Run that locally BEFORE
