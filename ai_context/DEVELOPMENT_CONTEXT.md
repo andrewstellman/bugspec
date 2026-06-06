@@ -145,6 +145,20 @@ the next polish pass.
   ... etc." Some operators looking for "is detector X in the list" want the
   full enumeration.
 
+**From 200 self-Council (Panelist B):**
+
+- **200 B-NIT1** — `examples/gson_bugs/README.md` doesn't document the profile-
+  default red regex tightening (Panelist B 200 review). Operators authoring new
+  bug-suite specs need to know that the discriminating regex comes from the
+  profile default, not the explicit field.
+- **200 B-NIT2** — Patch index hashes in `examples/gson_bugs/patches/*.patch`
+  are synthetic `1111111` placeholders. Fine for `git apply`, but break
+  `git am` which validates the index hash against the source blob.
+- **200 B-NIT3** — `examples/gson_bugs/README.md`'s scratch-branch workflow
+  recommends `/tmp/spotless-check-BUG-00N` as a branch name; slashes after
+  the leading slash are valid but the leading `/` is not (git rejects
+  `/tmp/...` as a branch ref). Use `tmp-spotless-check-BUG-00N` instead.
+
 **Carried forward from earlier deferrals:**
 
 - **v0.2.1 B1** (already listed above) — silently-swallowed `branch_delete` errors.
