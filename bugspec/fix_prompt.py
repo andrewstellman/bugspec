@@ -57,7 +57,7 @@ class CheckSummary:
 
     name: str
     state: str
-    conclusion: str | None
+    bucket: str | None
     details_url: str | None
     elapsed: str = ""
 
@@ -286,11 +286,11 @@ def _render_ci_status(ci_checks: list[CheckSummary]) -> str:
     if not ci_checks:
         return "## CI status — 0 checks\n\n(No checks reported by `gh pr checks`.)"
     header = f"## CI status — {len(ci_checks)} checks\n\n"
-    rows = ["| Check | State | Conclusion | Run URL |", "|---|---|---|---|"]
+    rows = ["| Check | State | Bucket | Run URL |", "|---|---|---|---|"]
     for c in ci_checks:
         rows.append(
             f"| {c.name} | {c.state or '—'} | "
-            f"{c.conclusion or '—'} | "
+            f"{c.bucket or '—'} | "
             f"{c.details_url or '—'} |"
         )
     return header + "\n".join(rows)
@@ -304,7 +304,7 @@ def _render_failure_analyses(
     spec: Any,
     bugspec_paths: BugspecPaths,
 ) -> str:
-    failures = [c for c in ci_checks if c.conclusion == "failure"]
+    failures = [c for c in ci_checks if c.bucket == "fail"]
     if not failures:
         return "## Failure analyses\n\n(No failing checks at this time.)"
 

@@ -75,9 +75,16 @@ def _truncate(s: str, limit: int = _MATCHED_LINE_MAX) -> str:
 
 
 def _file_is_empty(p: pathlib.Path) -> bool:
-    """True if the path exists and has zero (or whitespace-only) content."""
+    """True if the path exists and has zero or whitespace-only content."""
     try:
-        return p.stat().st_size == 0
+        size = p.stat().st_size
+        if size == 0:
+            return True
+        # Defensive: don't read large files into memory just to check whitespace.
+        # If a stderr file is larger than 4 KB, it's not "essentially empty" — show it.
+        if size > 4096:
+            return False
+        return p.read_text(errors="replace").strip() == ""
     except OSError:
         return True
 
@@ -307,14 +314,14 @@ def _render_pre_test_row(
         mark = "[green]OK[/green]"
         console.print(
             f"  {stdout_path.name}     "
-            f"← {step_label}: {mark} {verdict}",
+            f"← {step_label}: {mark}",
             highlight=False,
         )
     elif indicator == "FAIL":
         mark = "[red]FAIL[/red]"
         console.print(
             f"  {stdout_path.name}     "
-            f"← {step_label}: {mark} {verdict}",
+            f"← {step_label}: {mark}",
             highlight=False,
         )
     else:

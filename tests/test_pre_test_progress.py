@@ -205,8 +205,15 @@ def test_evidence_renders_pre_test_check_failed(
     c = _console()
     render_annotated_tree(spec, wr, log_dir, console=c)
     out = _output(c)
-    assert "FAILED" in out
+    # v0.3.2: the literal "FAILED" verdict string was dropped from the row
+    # because the colored `FAIL` mark already conveys the status. The row
+    # still emits "FAIL" exactly once.
     assert "Pre-test check" in out
+    pre_lines = [ln for ln in out.splitlines() if "Pre-test check" in ln]
+    assert pre_lines
+    assert any("FAIL" in ln for ln in pre_lines)
+    for ln in pre_lines:
+        assert "FAIL FAILED" not in ln
 
 
 def test_evidence_skips_pre_test_row_when_command_absent(

@@ -10,7 +10,7 @@ need network or a real PR. Covers:
     state, and SIGINT raises KeyboardInterrupt cleanly.
   - Timeout enforcement: --timeout sec elapses → loop breaks with warning.
   - PR URL parsing (owner/repo/number extraction).
-  - run_id extraction from a GitHub Actions detailsUrl.
+  - run_id extraction from a GitHub Actions `link` URL.
 """
 
 from __future__ import annotations
@@ -76,16 +76,20 @@ def _write_spec(tmp_path: pathlib.Path, bug_id: str = "BUG-T1") -> pathlib.Path:
 
 
 def _gh_check_row(
-    name: str, state: str, conclusion: str | None, details_url: str | None = None
+    name: str, state: str, bucket: str | None, details_url: str | None = None
 ) -> dict[str, Any]:
     return {
         "name": name,
         "state": state,
-        "conclusion": conclusion,
+        "bucket": bucket,
         "startedAt": "2026-06-05T00:00:00Z",
-        "completedAt": "2026-06-05T00:01:00Z" if conclusion else None,
-        "detailsUrl": details_url or "https://github.com/octo/foo/actions/runs/1/job/2",
+        "completedAt": (
+            "2026-06-05T00:01:00Z" if bucket and bucket != "pending" else None
+        ),
+        "link": details_url or "https://github.com/octo/foo/actions/runs/1/job/2",
         "workflow": "ci.yml",
+        "description": "Test check",
+        "event": "pull_request",
     }
 
 
@@ -156,8 +160,8 @@ def test_resolve_outcome_success(tmp_path: pathlib.Path) -> None:
 
 def test_gh_pr_checks_parses_json(tmp_path: pathlib.Path) -> None:
     rows = [
-        _gh_check_row("Lint", "completed", "success"),
-        _gh_check_row("Tests", "completed", "failure"),
+        _gh_check_row("Lint", "completed", "pass"),
+        _gh_check_row("Tests", "completed", "fail"),
     ]
     fake_proc = type(
         "P", (), {"returncode": 0, "stdout": json.dumps(rows), "stderr": ""}
@@ -175,7 +179,7 @@ def test_gh_pr_checks_parses_json(tmp_path: pathlib.Path) -> None:
 
 def test_gh_pr_checks_handles_gh_exit_8_with_payload() -> None:
     """`gh pr checks` exits 8 when some checks fail but still emits JSON."""
-    rows = [_gh_check_row("Lint", "completed", "failure")]
+    rows = [_gh_check_row("Lint", "completed", "fail")]
     fake_proc = type(
         "P", (), {"returncode": 8, "stdout": json.dumps(rows), "stderr": ""}
     )()
@@ -210,9 +214,9 @@ def test_check_pr_status_returns_categorized_results(
         pr_url="https://github.com/octo/foo/pull/5",
     )
     rows = [
-        _gh_check_row("Lint", "completed", "success"),
-        _gh_check_row("Style", "completed", "failure"),
-        _gh_check_row("Build", "in_progress", None),
+        _gh_check_row("Lint", "completed", "pass"),
+        _gh_check_row("Style", "completed", "fail"),
+        _gh_check_row("Build", "in_progress", "pending"),
     ]
     fake_proc = type(
         "P", (), {"returncode": 0, "stdout": json.dumps(rows), "stderr": ""}
@@ -234,8 +238,8 @@ def test_check_pr_status_exit_code_2_when_pending(
         pr_url="https://github.com/octo/foo/pull/5",
     )
     rows = [
-        _gh_check_row("Lint", "completed", "success"),
-        _gh_check_row("Build", "in_progress", None),
+        _gh_check_row("Lint", "completed", "pass"),
+        _gh_check_row("Build", "in_progress", "pending"),
     ]
     fake_proc = type(
         "P", (), {"returncode": 0, "stdout": json.dumps(rows), "stderr": ""}
@@ -255,7 +259,7 @@ def test_check_pr_status_exit_code_0_when_all_success(
         spec_path, bug_id="BUG-T1",
         pr_url="https://github.com/octo/foo/pull/5",
     )
-    rows = [_gh_check_row("Lint", "completed", "success")]
+    rows = [_gh_check_row("Lint", "completed", "pass")]
     fake_proc = type(
         "P", (), {"returncode": 0, "stdout": json.dumps(rows), "stderr": ""}
     )()
@@ -276,7 +280,7 @@ def test_watch_terminates_when_all_terminal(tmp_path: pathlib.Path) -> None:
         spec_path, bug_id="BUG-T1",
         pr_url="https://github.com/octo/foo/pull/5",
     )
-    rows_terminal = [_gh_check_row("Lint", "completed", "success")]
+    rows_terminal = [_gh_check_row("Lint", "completed", "pass")]
     fake_proc = type(
         "P", (), {
             "returncode": 0,
@@ -304,7 +308,7 @@ def test_watch_respects_timeout(tmp_path: pathlib.Path) -> None:
         spec_path, bug_id="BUG-T1",
         pr_url="https://github.com/octo/foo/pull/5",
     )
-    rows_pending = [_gh_check_row("Build", "in_progress", None)]
+    rows_pending = [_gh_check_row("Build", "in_progress", "pending")]
     fake_proc = type(
         "P", (), {
             "returncode": 0,
@@ -344,7 +348,7 @@ def test_watch_sigint_raises_keyboardinterrupt(
         spec_path, bug_id="BUG-T1",
         pr_url="https://github.com/octo/foo/pull/5",
     )
-    rows_pending = [_gh_check_row("Build", "in_progress", None)]
+    rows_pending = [_gh_check_row("Build", "in_progress", "pending")]
     fake_proc = type(
         "P", (), {
             "returncode": 0,
@@ -405,7 +409,7 @@ def test_cli_check_writes_fix_prompt_on_failure(
         _gh_check_row(
             "Spotless",
             "completed",
-            "failure",
+            "fail",
             details_url="https://github.com/octo/foo/actions/runs/9/job/8",
         ),
     ]

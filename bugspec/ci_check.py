@@ -30,11 +30,33 @@ from rich.live import Live
 from rich.table import Table
 
 
-# Conclusion / state categorization (per instruction 199 §Behavior — non-watch
-# mode). Terminal states halt the watch loop; pending/running keep polling.
-TERMINAL_CONCLUSIONS = {"success", "failure", "cancelled", "skipped"}
+# Bucket / state categorization (per gh pr checks --json schema). The real gh
+# CLI groups every check into one of {pass, fail, pending, cancel, skipping,
+# stale} via the `bucket` field. Terminal buckets halt the watch loop;
+# `pending` keeps polling.
+#
+# v0.3.1 used the wrong field names (`conclusion` + values like "success") —
+# real `gh pr checks --json conclusion` rejects them with "Unknown JSON field"
+# and `bugspec check` was fully broken against any live PR. v0.3.2 switches to
+# the documented schema; the mapping from old conclusion → new bucket is:
+#   success   → pass
+#   failure   → fail
+#   cancelled → cancel
+#   skipped   → skipping
+#   (new)     → stale  (check is from a prior commit)
+TERMINAL_BUCKETS = {"pass", "fail", "cancel", "skipping", "stale"}
 PENDING_STATES = {"queued", "pending"}
 RUNNING_STATES = {"in_progress"}
+
+# Map gh bucket values to bugspec's category vocabulary. The category names
+# stay stable for renderer / fix-prompt code paths that key off them.
+_BUCKET_TO_CATEGORY = {
+    "pass": "success",
+    "fail": "failure",
+    "cancel": "cancelled",
+    "skipping": "skipped",
+    "stale": "stale",
+}
 
 
 @dataclass
@@ -43,7 +65,7 @@ class CheckResult:
 
     name: str
     state: str
-    conclusion: str | None
+    bucket: str | None
     started_at: str | None
     completed_at: str | None
     details_url: str | None
@@ -51,9 +73,11 @@ class CheckResult:
 
     @property
     def category(self) -> str:
-        """Reduce to one of: success/failure/cancelled/skipped/pending/running."""
-        if self.conclusion in TERMINAL_CONCLUSIONS:
-            return self.conclusion or "unknown"
+        """Reduce to one of: success/failure/cancelled/skipped/stale/pending/running."""
+        if self.bucket in TERMINAL_BUCKETS:
+            return _BUCKET_TO_CATEGORY.get(self.bucket, self.bucket or "unknown")
+        if self.bucket == "pending":
+            return "pending"
         if self.state in PENDING_STATES:
             return "pending"
         if self.state in RUNNING_STATES:
@@ -66,7 +90,7 @@ class CheckResult:
 
     @property
     def is_terminal(self) -> bool:
-        return self.category in TERMINAL_CONCLUSIONS
+        return self.bucket in TERMINAL_BUCKETS
 
 
 @dataclass
@@ -191,7 +215,7 @@ def resolve_outcome(
 
 
 _GH_JSON_FIELDS = (
-    "name,state,conclusion,startedAt,completedAt,detailsUrl,workflow"
+    "name,state,bucket,startedAt,completedAt,link,workflow,description,event"
 )
 
 
@@ -233,10 +257,10 @@ def gh_pr_checks(
         CheckResult(
             name=row.get("name") or "(no name)",
             state=row.get("state") or "",
-            conclusion=row.get("conclusion") or None,
+            bucket=row.get("bucket") or None,
             started_at=row.get("startedAt") or None,
             completed_at=row.get("completedAt") or None,
-            details_url=row.get("detailsUrl") or None,
+            details_url=row.get("link") or None,
             workflow=row.get("workflow") or None,
         )
         for row in rows

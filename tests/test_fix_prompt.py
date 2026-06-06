@@ -97,7 +97,7 @@ def test_renders_spotless_failure_scenario(base_paths: pathlib.Path) -> None:
     check = CheckSummary(
         name="Spotless / google-java-format",
         state="completed",
-        conclusion="failure",
+        bucket="fail",
         details_url="https://github.com/google/gson/actions/runs/123/job/456",
     )
     markdown = render_fix_prompt(
@@ -137,7 +137,7 @@ def test_renders_pytest_failure_scenario(base_paths: pathlib.Path) -> None:
     check = CheckSummary(
         name="Python tests",
         state="completed",
-        conclusion="failure",
+        bucket="fail",
         details_url="https://github.com/foo/bar/actions/runs/777/job/888",
     )
     markdown = render_fix_prompt(
@@ -168,7 +168,7 @@ def test_renders_fallback_when_no_detector_fires(
     check = CheckSummary(
         name="Mystery check",
         state="completed",
-        conclusion="failure",
+        bucket="fail",
         details_url=None,
     )
     markdown = render_fix_prompt(
@@ -193,7 +193,7 @@ def test_includes_ci_status_table(base_paths: pathlib.Path) -> None:
     check = CheckSummary(
         name="Lint",
         state="completed",
-        conclusion="success",
+        bucket="pass",
         details_url="https://github.com/foo/bar/actions/runs/1",
     )
     markdown = render_fix_prompt(
@@ -233,7 +233,7 @@ def test_substitute_vars_in_suggested_fix(
     log = fixture.read_text()
     parsed = run_all_detectors(log)
     check = CheckSummary(
-        name="Spotless", state="completed", conclusion="failure",
+        name="Spotless", state="completed", bucket="fail",
         details_url="https://github.com/g/r/actions/runs/1/job/1",
     )
     markdown = render_fix_prompt(

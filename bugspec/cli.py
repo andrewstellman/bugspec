@@ -610,7 +610,7 @@ def check(
             fix_prompt_mod.CheckSummary(
                 name=c.name,
                 state=c.state,
-                conclusion=c.conclusion,
+                bucket=c.bucket,
                 details_url=c.details_url,
             )
             for c in poll.checks
